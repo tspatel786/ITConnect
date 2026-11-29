@@ -20,6 +20,9 @@ import {
   Copy,
   Pencil,
   Check,
+  Image as ImageIcon,
+  FileText,
+  Music,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
@@ -33,6 +36,7 @@ import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
+import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import { playChime, claimNotification } from '@/lib/chat-notify';
@@ -81,11 +85,25 @@ export function PersonalChatView() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageVideoInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const [deleteTargetMsg, setDeleteTargetMsg] = useState<PersonalMessageWithSender | null>(null);
+  const [deletedForMeIds, setDeletedForMeIds] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(`itconnect_deleted_for_me_${user?.id || 'guest'}`);
+      return saved ? new Set(JSON.parse(saved)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
 
   const { typingText, notifyTyping } = useTypingIndicator(
     chatId ? `personal-${chatId}` : undefined,
@@ -216,7 +234,10 @@ export function PersonalChatView() {
     };
   }, [chatId, user?.id, queryClient]);
 
-  const messages = useMemo(() => [...rawMessages].reverse(), [rawMessages]);
+  const messages = useMemo(
+    () => rawMessages.filter((m) => !deletedForMeIds.has(m.id)).reverse(),
+    [rawMessages, deletedForMeIds]
+  );
   const messageIds = useMemo(() => messages.map((m) => m.id), [messages]);
 
   const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
@@ -308,6 +329,8 @@ export function PersonalChatView() {
       const type = overrideType || (filesToSend.length > 0
         ? filesToSend[0].type.startsWith('image/')
           ? 'image'
+          : filesToSend[0].type.startsWith('video/')
+          ? 'video'
           : filesToSend[0].type.startsWith('audio/')
           ? 'audio'
           : 'file'
@@ -351,27 +374,45 @@ export function PersonalChatView() {
     }
   };
 
-  const handleDelete = async (messageId: string) => {
+  const handleDeleteForEveryone = async (msg: PersonalMessageWithSender) => {
     try {
-      await supabase.from('messages').update({ is_deleted: true }).eq('id', messageId);
-      toast.success('Message deleted');
+      await supabase
+        .from('messages')
+        .update({ is_deleted: true, content: 'This message was deleted' })
+        .eq('id', msg.id);
+
+      toast.success('Message deleted for everyone');
       void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
+      void queryClient.invalidateQueries({ queryKey: ['personal-chats', user?.id] });
     } catch {
       toast.error('Failed to delete message');
     }
+  };
+
+  const handleDeleteForMe = (msg: PersonalMessageWithSender) => {
+    const updated = new Set(deletedForMeIds);
+    updated.add(msg.id);
+    setDeletedForMeIds(updated);
+    try {
+      localStorage.setItem(
+        `itconnect_deleted_for_me_${user?.id || 'guest'}`,
+        JSON.stringify(Array.from(updated))
+      );
+    } catch {
+      // ignore
+    }
+    toast.success('Message deleted for you');
   };
 
   // Voice note recording
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       audioChunksRef.current = [];
       const recorder = new MediaRecorder(stream);
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
       };
       recorder.start();
       mediaRecorderRef.current = recorder;
@@ -391,18 +432,28 @@ export function PersonalChatView() {
 
     const recorder = mediaRecorderRef.current;
     recorder.onstop = () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
       const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
       const audioFile = new File([audioBlob], `voice-note-${Date.now()}.webm`, { type: 'audio/webm' });
       void handleSend('🎤 Voice Note', 'audio', [audioFile]);
       setIsRecording(false);
       setRecordingSeconds(0);
+      audioChunksRef.current = [];
     };
     recorder.stop();
   };
 
   const cancelRecording = () => {
     if (recordIntervalRef.current) clearInterval(recordIntervalRef.current);
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
       mediaRecorderRef.current.stop();
     }
     setIsRecording(false);
@@ -653,57 +704,57 @@ export function PersonalChatView() {
                   onClick={() => setActiveActionMsgId(activeActionMsgId === msg.id ? null : msg.id)}
                 >
                   {/* Floating Action Menu (Reactions, Reply, Copy, Edit, Delete) */}
-                  <div
-                    className={cn(
-                      'absolute -top-3.5 items-center gap-0.5 rounded-full border border-border bg-card/95 backdrop-blur-xs px-1.5 py-0.5 shadow-md z-10 transition-all',
-                      isMe ? 'right-2' : 'left-2',
-                      activeActionMsgId === msg.id ? 'flex' : 'hidden group-hover:flex'
-                    )}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        className="hover:scale-125 transition-transform p-1 text-xs"
+                  {!msg.is_deleted && (
+                    <div
+                      className={cn(
+                        'absolute -top-3.5 items-center gap-0.5 rounded-full border border-border bg-card/95 backdrop-blur-xs px-1.5 py-0.5 shadow-md z-10 transition-all',
+                        isMe ? 'right-2' : 'left-2',
+                        activeActionMsgId === msg.id ? 'flex' : 'hidden group-hover:flex'
+                      )}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          className="hover:scale-125 transition-transform p-1 text-xs"
+                          onClick={() => {
+                            setActiveActionMsgId(null);
+                            void handleToggleReaction(msg.id, emoji);
+                          }}
+                          title={`React ${emoji}`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                      <span className="w-px h-3 bg-border mx-0.5" />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
                         onClick={() => {
+                          setReplyTo(msg);
                           setActiveActionMsgId(null);
-                          void handleToggleReaction(msg.id, emoji);
+                          inputRef.current?.focus();
                         }}
-                        title={`React ${emoji}`}
+                        title="Reply"
                       >
-                        {emoji}
-                      </button>
-                    ))}
-                    <span className="w-px h-3 bg-border mx-0.5" />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        setReplyTo(msg);
-                        setActiveActionMsgId(null);
-                        inputRef.current?.focus();
-                      }}
-                      title="Reply"
-                    >
-                      <Reply className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        navigator.clipboard.writeText(displayContent);
-                        toast.success('Copied to clipboard');
-                        setActiveActionMsgId(null);
-                      }}
-                      title="Copy"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                    {isMe && !msg.is_deleted && (
-                      <>
+                        <Reply className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                          navigator.clipboard.writeText(displayContent);
+                          toast.success('Copied to clipboard');
+                          setActiveActionMsgId(null);
+                        }}
+                        title="Copy"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      {isMe && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -718,21 +769,21 @@ export function PersonalChatView() {
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 text-destructive hover:bg-destructive/10"
-                          onClick={() => {
-                            setActiveActionMsgId(null);
-                            void handleDelete(msg.id);
-                          }}
-                          title="Delete"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </>
-                    )}
-                  </div>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-destructive hover:bg-destructive/10"
+                        onClick={() => {
+                          setActiveActionMsgId(null);
+                          setDeleteTargetMsg(msg);
+                        }}
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
 
                   <div
                     className={cn(
@@ -758,27 +809,19 @@ export function PersonalChatView() {
                     )}
 
                     {msg.is_deleted ? (
-                      <p className="text-xs italic opacity-70 flex items-center gap-1.5 py-1">
-                        <Ban className="h-3.5 w-3.5" />
-                        This message was deleted
+                      <p className="text-xs italic opacity-75 flex items-center gap-1.5 py-1 select-none">
+                        <Ban className="h-3.5 w-3.5 shrink-0" />
+                        <span>{isMe ? 'You deleted this message' : 'This message was deleted'}</span>
                       </p>
-                    ) : msg.type === 'audio' ? (
-                      <div className="space-y-1.5 py-1">
-                        <div className="flex items-center gap-2">
-                          <Volume2 className={cn('h-4 w-4', isMe ? 'text-white' : 'text-emerald-600')} />
-                          <span className="text-xs font-semibold">Voice Note</span>
-                        </div>
-                        {attachmentsMap[msg.id]?.map((att) => (
-                          <audio key={att.id} controls src={att.file_url} className="h-8 max-w-[240px] my-1" />
-                        ))}
-                      </div>
                     ) : (
                       <>
-                        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
-                          {displayContent}
-                          {msg.is_edited && <span className="text-[10px] opacity-70 ml-1.5">(edited)</span>}
-                        </p>
-                        <AttachmentList attachments={attachmentsMap[msg.id]} />
+                        {displayContent && (
+                          <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+                            {displayContent}
+                            {msg.is_edited && <span className="text-[10px] opacity-70 ml-1.5">(edited)</span>}
+                          </p>
+                        )}
+                        <AttachmentList attachments={attachmentsMap[msg.id]} isMe={isMe} />
                       </>
                     )}
 
@@ -889,7 +932,18 @@ export function PersonalChatView() {
             />
             <div className="flex items-end gap-1 px-2 py-1.5">
               <input
-                ref={fileInputRef}
+                ref={imageVideoInputRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  setPendingFiles((p) => [...p, ...Array.from(e.target.files || [])]);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={documentInputRef}
                 type="file"
                 multiple
                 className="hidden"
@@ -898,16 +952,71 @@ export function PersonalChatView() {
                   e.target.value = '';
                 }}
               />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-emerald-600"
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach photo or document"
-              >
-                <Paperclip className="h-4 w-4" />
-              </Button>
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  setPendingFiles((p) => [...p, ...Array.from(e.target.files || [])]);
+                  e.target.value = '';
+                }}
+              />
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0 text-muted-foreground hover:text-emerald-600"
+                    title="Attach media or document"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-52 p-1.5 space-y-0.5">
+                  <DropdownMenuItem
+                    onClick={() => imageVideoInputRef.current?.click()}
+                    className="flex items-center gap-2.5 cursor-pointer py-2 px-2.5 rounded-lg text-xs"
+                  >
+                    <div className="h-7 w-7 rounded-full bg-violet-500/10 text-violet-600 flex items-center justify-center shrink-0">
+                      <ImageIcon className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-foreground">Photos & Videos</p>
+                      <p className="text-[10px] text-muted-foreground">JPG, PNG, MP4, WebM</p>
+                    </div>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
+                    onClick={() => documentInputRef.current?.click()}
+                    className="flex items-center gap-2.5 cursor-pointer py-2 px-2.5 rounded-lg text-xs"
+                  >
+                    <div className="h-7 w-7 rounded-full bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
+                      <FileText className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-foreground">Document</p>
+                      <p className="text-[10px] text-muted-foreground">PDF, Word, Excel, ZIP</p>
+                    </div>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
+                    onClick={() => audioInputRef.current?.click()}
+                    className="flex items-center gap-2.5 cursor-pointer py-2 px-2.5 rounded-lg text-xs"
+                  >
+                    <div className="h-7 w-7 rounded-full bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+                      <Music className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-foreground">Audio file</p>
+                      <p className="text-[10px] text-muted-foreground">MP3, WAV, AAC</p>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               <Textarea
                 ref={inputRef}
@@ -1068,6 +1177,19 @@ export function PersonalChatView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* WhatsApp Style Delete Modal */}
+      <WhatsAppDeleteModal
+        open={!!deleteTargetMsg}
+        onClose={() => setDeleteTargetMsg(null)}
+        isSender={deleteTargetMsg?.sender_id === user?.id}
+        onDeleteForEveryone={() => {
+          if (deleteTargetMsg) void handleDeleteForEveryone(deleteTargetMsg);
+        }}
+        onDeleteForMe={() => {
+          if (deleteTargetMsg) handleDeleteForMe(deleteTargetMsg);
+        }}
+      />
     </div>
   );
 }
