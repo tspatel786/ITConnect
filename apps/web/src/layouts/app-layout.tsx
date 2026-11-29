@@ -236,12 +236,14 @@ export function AppLayout() {
   const directMessages = dmsQuery.data ?? [];
   const groups = groupsQuery.data ?? [];
 
+  const totalUnread =
+    (channelsQuery.data?.reduce((s, ch) => s + (ch.unread_count ?? 0), 0) ?? 0) +
+    (dmsQuery.data?.reduce((s, dm) => s + (dm.unread_count ?? 0), 0) ?? 0);
+
   // Sync total unread into store
   useEffect(() => {
-    const channelUnread = channels.reduce((s, ch) => s + (ch.unread_count ?? 0), 0);
-    const dmUnread = directMessages.reduce((s, dm) => s + (dm.unread_count ?? 0), 0);
-    setSidebarUnreadTotal(channelUnread + dmUnread);
-  }, [channels, directMessages, setSidebarUnreadTotal]);
+    setSidebarUnreadTotal(totalUnread);
+  }, [totalUnread, setSidebarUnreadTotal]);
 
   // Modals state
   const [createChannelOpen, setCreateChannelOpen] = useState(false);

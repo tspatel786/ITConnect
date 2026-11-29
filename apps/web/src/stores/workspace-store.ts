@@ -24,14 +24,18 @@ export interface WorkspaceState {
   reset: () => void;
 }
 
-export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
+export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   currentOrg: null,
   currentWorkspace: null,
   organizations: [],
   workspaces: [],
   isLoading: false,
   sidebarUnreadTotal: 0,
-  setSidebarUnreadTotal: (sidebarUnreadTotal) => set({ sidebarUnreadTotal }),
+  setSidebarUnreadTotal: (sidebarUnreadTotal) => {
+    if (get().sidebarUnreadTotal !== sidebarUnreadTotal) {
+      set({ sidebarUnreadTotal });
+    }
+  },
   setCurrentOrg: (currentOrg) => set({ currentOrg }),
   setCurrentWorkspace: (currentWorkspace) => set({ currentWorkspace }),
   setOrganizations: (organizations) => set({ organizations }),
