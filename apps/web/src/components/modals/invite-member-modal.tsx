@@ -46,7 +46,9 @@ export function InviteMemberModal({
   const { user } = useAuth();
   const [email, setEmail] = useState('');
   const [orgRole, setOrgRole] = useState<'member' | 'admin'>('member');
-  const [workspaceId, setWorkspaceId] = useState<string>(currentWorkspaceId || '');
+  const [workspaceId, setWorkspaceId] = useState<string>(
+    currentWorkspaceId && currentWorkspaceId !== 'default' ? currentWorkspaceId : ''
+  );
   const [loading, setLoading] = useState(false);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -61,9 +63,10 @@ export function InviteMemberModal({
 
     setLoading(true);
     try {
+      const validWsId = workspaceId && workspaceId !== 'default' ? workspaceId : null;
       const invitation = await invitationService.createInvitation({
         orgId,
-        workspaceId: workspaceId || null,
+        workspaceId: validWsId,
         email: email.trim(),
         role: orgRole,
         invitedBy: user.id,

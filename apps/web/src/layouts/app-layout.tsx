@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
   Menu,
@@ -222,7 +222,68 @@ export function AppLayout() {
     setMobileSidebarOpen,
     setTheme,
   } = useUIStore();
-  const { switchOrg, switchWorkspace, fetchWorkspaces, setSidebarUnreadTotal } = useWorkspaceStore();
+  const {
+    switchOrg,
+    switchWorkspace,
+    fetchOrganizations,
+    fetchWorkspaces,
+    setSidebarUnreadTotal,
+  } = useWorkspaceStore();
+
+  const bootstrappedUserRef = useRef<string | null>(null);
+
+  // Bootstrap organization & workspace on login
+  useEffect(() => {
+    if (!user?.id) return;
+    if (bootstrappedUserRef.current === user.id && organizations.length === 0) return;
+
+    if (organizations.length === 0) {
+      bootstrappedUserRef.current = user.id;
+      void fetchOrganizations(user.id).then((orgs) => {
+        if (orgs.length > 0) {
+          switchOrg(orgs[0]);
+          void fetchWorkspaces(orgs[0].id).then((wsList) => {
+            if (wsList.length > 0) {
+              const matched = wsList.find((w) => w.id === workspaceId) ?? wsList[0];
+              switchWorkspace(matched);
+              if (!workspaceId || workspaceId === 'default') {
+                navigate(`/w/${matched.id}`, { replace: true });
+              }
+            }
+          });
+        }
+      });
+    } else if (!currentOrg) {
+      switchOrg(organizations[0]);
+      void fetchWorkspaces(organizations[0].id).then((wsList) => {
+        if (wsList.length > 0) {
+          const matched = wsList.find((w) => w.id === workspaceId) ?? wsList[0];
+          switchWorkspace(matched);
+          if (!workspaceId || workspaceId === 'default') {
+            navigate(`/w/${matched.id}`, { replace: true });
+          }
+        }
+      });
+    } else if (!currentWorkspace && workspaces.length > 0) {
+      const matched = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0];
+      switchWorkspace(matched);
+      if (!workspaceId || workspaceId === 'default') {
+        navigate(`/w/${matched.id}`, { replace: true });
+      }
+    }
+  }, [
+    user?.id,
+    organizations,
+    workspaces,
+    currentOrg,
+    currentWorkspace,
+    workspaceId,
+    fetchOrganizations,
+    fetchWorkspaces,
+    switchOrg,
+    switchWorkspace,
+    navigate,
+  ]);
 
   // Presence heartbeat
   usePresenceHeartbeat();
@@ -253,6 +314,14 @@ export function AppLayout() {
   const [createOrgOpen, setCreateOrgOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
+
+  const handleOpenInvite = () => {
+    if (!currentOrg) {
+      setCreateOrgOpen(true);
+      return;
+    }
+    setInviteModalOpen(true);
+  };
 
   const handleLogout = async () => {
     try {
@@ -376,7 +445,7 @@ export function AppLayout() {
             <DropdownMenuSeparator />
 
             {/* Management links */}
-            <DropdownMenuItem onSelect={() => setInviteModalOpen(true)}>
+            <DropdownMenuItem onSelect={handleOpenInvite}>
               <UserPlus className="h-4 w-4 mr-2 text-primary" />
               <span>Invite Members</span>
             </DropdownMenuItem>
@@ -770,7 +839,7 @@ export function AppLayout() {
               variant="outline"
               size="sm"
               className="hidden sm:flex gap-1.5 h-8 text-xs font-medium"
-              onClick={() => setInviteModalOpen(true)}
+              onClick={handleOpenInvite}
             >
               <UserPlus className="h-3.5 w-3.5 text-primary" />
               <span>Invite</span>
