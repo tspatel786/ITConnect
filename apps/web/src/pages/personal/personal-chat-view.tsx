@@ -23,6 +23,9 @@ import {
   Image as ImageIcon,
   FileText,
   Music,
+  Phone,
+  Video,
+  Search,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
@@ -37,6 +40,8 @@ import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachm
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
+import { WhatsAppCallModal } from '@/components/chat/whatsapp-call-modal';
+import { WhatsAppContactInfoDrawer } from '@/components/chat/whatsapp-contact-info-drawer';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import { playChime, claimNotification } from '@/lib/chat-notify';
@@ -49,6 +54,7 @@ import {
 import type { MessageReaction } from '@/types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -134,6 +140,12 @@ export function PersonalChatView() {
   const [showReportDialog, setShowReportDialog] = useState(false);
   const [reportReason, setReportReason] = useState('Spam or unsolicited messages');
   const [isReporting, setIsReporting] = useState(false);
+
+  // WhatsApp Calls & Info Drawer & In-chat Search
+  const [activeCall, setActiveCall] = useState<'audio' | 'video' | null>(null);
+  const [showContactDrawer, setShowContactDrawer] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const { data: blockStatus, refetch: refetchBlockStatus } = useQuery({
     queryKey: ['block-status', user?.id, otherUserId],
@@ -234,10 +246,14 @@ export function PersonalChatView() {
     };
   }, [chatId, user?.id, queryClient]);
 
-  const messages = useMemo(
-    () => rawMessages.filter((m) => !deletedForMeIds.has(m.id)).reverse(),
-    [rawMessages, deletedForMeIds]
-  );
+  const messages = useMemo(() => {
+    let list = rawMessages.filter((m) => !deletedForMeIds.has(m.id)).reverse();
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((m) => m.content.toLowerCase().includes(q));
+    }
+    return list;
+  }, [rawMessages, deletedForMeIds, searchQuery]);
   const messageIds = useMemo(() => messages.map((m) => m.id), [messages]);
 
   const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
@@ -530,11 +546,16 @@ export function PersonalChatView() {
     <div className="flex flex-col h-full max-h-full overflow-hidden bg-slate-50/50 dark:bg-slate-950/40">
       {/* WhatsApp Style Chat Header */}
       <header className="h-14 sm:h-15 border-b border-border bg-card px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 sticky top-0 z-20 shadow-xs">
-        <div className="flex items-center gap-2 min-w-0">
+        <div
+          className="flex items-center gap-2 min-w-0 cursor-pointer hover:opacity-90 transition-opacity"
+          onClick={() => setShowContactDrawer(true)}
+          title="View contact info"
+        >
           <Link
             to="/personal"
             className="md:hidden p-1.5 -ml-1 text-muted-foreground hover:text-foreground rounded-md hover:bg-accent shrink-0"
             title="Back to chats"
+            onClick={(e) => e.stopPropagation()}
           >
             <ChevronLeft className="h-5 w-5" />
           </Link>
@@ -579,54 +600,138 @@ export function PersonalChatView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          {/* Audio Call Button */}
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+            className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+            title="Audio Call"
+            onClick={() => setActiveCall('audio')}
+          >
+            <Phone className="h-4 w-4" />
+          </Button>
+
+          {/* Video Call Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+            title="Video Call"
+            onClick={() => setActiveCall('video')}
+          >
+            <Video className="h-4 w-4" />
+          </Button>
+
+          {/* Search Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn(
+              'h-8 w-8 text-muted-foreground hover:text-foreground',
+              isSearching && 'text-emerald-600 bg-emerald-500/10'
+            )}
+            title="Search messages"
+            onClick={() => setIsSearching(!isSearching)}
+          >
+            <Search className="h-4 w-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 hidden sm:inline-flex"
             title="End-to-End Encryption & Security"
             onClick={() => setShowSecurityDialog(true)}
           >
             <Lock className="h-4 w-4" />
           </Button>
 
-          {!activeChat?.is_group && activeChat?.other_user && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
-                  <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onSelect={() => void handleBlockToggle()}
-                  className={blockStatus?.iBlocked ? 'text-emerald-600 font-medium' : 'text-destructive font-medium'}
-                >
-                  {blockStatus?.iBlocked ? (
-                    <>
-                      <ShieldCheck className="h-4 w-4 mr-2" />
-                      Unblock User
-                    </>
-                  ) : (
-                    <>
-                      <Ban className="h-4 w-4 mr-2" />
-                      Block User
-                    </>
-                  )}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setShowReportDialog(true)}>
-                  <ShieldAlert className="h-4 w-4 mr-2" />
-                  Report User
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setShowSecurityDialog(true)}>
-                  <Lock className="h-4 w-4 mr-2" />
-                  Verify Encryption
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+                <MoreVertical className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setShowContactDrawer(true)}>
+                Contact info
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  const allIds = rawMessages.map((m) => m.id);
+                  const updated = new Set([...deletedForMeIds, ...allIds]);
+                  setDeletedForMeIds(updated);
+                  try {
+                    localStorage.setItem(`itconnect_deleted_for_me_${user?.id || 'guest'}`, JSON.stringify(Array.from(updated)));
+                  } catch {}
+                  toast.success('Chat cleared');
+                }}
+              >
+                Clear chat
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setShowSecurityDialog(true)}>
+                <Lock className="h-4 w-4 mr-2" />
+                Encryption
+              </DropdownMenuItem>
+              {!activeChat?.is_group && activeChat?.other_user && (
+                <>
+                  <DropdownMenuItem
+                    onSelect={() => void handleBlockToggle()}
+                    className={blockStatus?.iBlocked ? 'text-emerald-600 font-medium' : 'text-destructive font-medium'}
+                  >
+                    {blockStatus?.iBlocked ? (
+                      <>
+                        <ShieldCheck className="h-4 w-4 mr-2" />
+                        Unblock User
+                      </>
+                    ) : (
+                      <>
+                        <Ban className="h-4 w-4 mr-2" />
+                        Block User
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setShowReportDialog(true)} className="text-destructive font-medium">
+                    <ShieldAlert className="h-4 w-4 mr-2" />
+                    Report User
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
+
+      {/* In-chat Message Search Bar */}
+      {isSearching && (
+        <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card shrink-0 animate-in slide-in-from-top-2 duration-150">
+          <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search messages in this chat..."
+            className="h-7 text-xs border-0 shadow-none focus-visible:ring-0 bg-transparent flex-1"
+            autoFocus
+          />
+          {searchQuery && (
+            <span className="text-[10px] text-muted-foreground shrink-0">
+              {messages.length} {messages.length === 1 ? 'match' : 'matches'}
+            </span>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground hover:text-foreground shrink-0"
+            onClick={() => {
+              setIsSearching(false);
+              setSearchQuery('');
+            }}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
 
       {/* WhatsApp Message Area */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-2.5 bg-[radial-gradient(#00000008_1px,transparent_1px)] dark:bg-[radial-gradient(#ffffff08_1px,transparent_1px)] [background-size:16px_16px]">
@@ -1189,6 +1294,49 @@ export function PersonalChatView() {
         onDeleteForMe={() => {
           if (deleteTargetMsg) handleDeleteForMe(deleteTargetMsg);
         }}
+      />
+
+      {/* WhatsApp Audio & Video Call Modal */}
+      <WhatsAppCallModal
+        open={!!activeCall}
+        onClose={() => setActiveCall(null)}
+        type={activeCall || 'audio'}
+        contactName={title}
+        contactUsername={otherUsername ? otherUsername.replace('@', '') : null}
+        contactAvatarUrl={activeChat?.other_user?.avatar_url}
+        onCallEnded={async (durationSeconds, callType) => {
+          if (!chatId || !user?.id) return;
+          const formatted = durationSeconds > 0
+            ? `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s`
+            : 'Missed';
+          const body = `${callType === 'video' ? '📹 Video Call' : '📞 Audio Call'} (${formatted})`;
+          try {
+            await personalChatService.sendMessage(chatId, user.id, body, 'text');
+            void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
+            void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+          } catch {
+            // non-blocking
+          }
+        }}
+      />
+
+      {/* WhatsApp Contact Info Drawer */}
+      <WhatsAppContactInfoDrawer
+        open={showContactDrawer}
+        onClose={() => setShowContactDrawer(false)}
+        contactName={title}
+        contactUsername={otherUsername ? otherUsername.replace('@', '') : null}
+        contactAvatarUrl={activeChat?.other_user?.avatar_url}
+        contactAbout={activeChat?.other_user?.about}
+        isOnline={otherIsOnline}
+        lastSeenText={presenceData.last_seen_at ? `last seen ${formatLastSeen(presenceData.last_seen_at)}` : undefined}
+        onStartAudioCall={() => setActiveCall('audio')}
+        onStartVideoCall={() => setActiveCall('video')}
+        onOpenSearch={() => setIsSearching(true)}
+        onBlockToggle={() => void handleBlockToggle()}
+        onReport={() => setShowReportDialog(true)}
+        isBlocked={!!blockStatus?.iBlocked}
+        attachments={Object.values(attachmentsMap).flat()}
       />
     </div>
   );

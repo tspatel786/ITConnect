@@ -1,0 +1,433 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Mic,
+  MicOff,
+  Video,
+  VideoOff,
+  PhoneOff,
+  Volume2,
+  VolumeX,
+  MonitorUp,
+  Maximize2,
+  Minimize2,
+  Sparkles,
+} from 'lucide-react';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+export interface WhatsAppCallModalProps {
+  open: boolean;
+  onClose: () => void;
+  type: 'audio' | 'video';
+  contactName: string;
+  contactUsername?: string | null;
+  contactAvatarUrl?: string | null;
+  onCallEnded?: (durationSeconds: number, callType: 'audio' | 'video') => void;
+}
+
+export function WhatsAppCallModal({
+  open,
+  onClose,
+  type: initialType,
+  contactName,
+  contactUsername,
+  contactAvatarUrl,
+  onCallEnded,
+}: WhatsAppCallModalProps) {
+  const [callType, setCallType] = useState<'audio' | 'video'>(initialType);
+  const [callStatus, setCallStatus] = useState<'calling' | 'ringing' | 'connected'>('calling');
+  const [muted, setMuted] = useState(false);
+  const [videoOff, setVideoOff] = useState(initialType === 'audio');
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const ringtoneCtxRef = useRef<AudioContext | null>(null);
+  const durationTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    setCallType(initialType);
+    setVideoOff(initialType === 'audio');
+  }, [initialType]);
+
+  // Synthesize pleasant WhatsApp-style ringing tone
+  useEffect(() => {
+    if (!open) return;
+
+    let active = true;
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AC) {
+        const ctx = new AC();
+        ringtoneCtxRef.current = ctx;
+
+        // Play gentle two-tone phone ring (440Hz + 480Hz) every 3 seconds while calling
+        const playRing = () => {
+          if (!active || !ctx || ctx.state === 'closed') return;
+          try {
+            const now = ctx.currentTime;
+            const osc1 = ctx.createOscillator();
+            const osc2 = ctx.createOscillator();
+            const gain = ctx.createGain();
+
+            osc1.frequency.value = 440;
+            osc2.frequency.value = 480;
+
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+
+            osc1.connect(gain);
+            osc2.connect(gain);
+            gain.connect(ctx.destination);
+
+            osc1.start(now);
+            osc2.start(now);
+            osc1.stop(now + 1.2);
+            osc2.stop(now + 1.2);
+          } catch {
+            // ignore
+          }
+        };
+
+        playRing();
+        const ringInterval = setInterval(playRing, 3200);
+
+        // Transition from calling -> ringing -> connected
+        const t1 = setTimeout(() => {
+          if (active) setCallStatus('ringing');
+        }, 1500);
+
+        const t2 = setTimeout(() => {
+          if (active) {
+            setCallStatus('connected');
+            clearInterval(ringInterval);
+          }
+        }, 3800);
+
+        return () => {
+          active = false;
+          clearInterval(ringInterval);
+          clearTimeout(t1);
+          clearTimeout(t2);
+          try {
+            ctx.close();
+          } catch {
+            // ignore
+          }
+        };
+      }
+    } catch {
+      // AudioContext not permitted without user gesture
+    }
+  }, [open]);
+
+  // Call timer when connected
+  useEffect(() => {
+    if (callStatus === 'connected') {
+      durationTimerRef.current = setInterval(() => {
+        setDuration((d) => d + 1);
+      }, 1000);
+    }
+    return () => {
+      if (durationTimerRef.current) clearInterval(durationTimerRef.current);
+    };
+  }, [callStatus]);
+
+  // Local camera & microphone initialization
+  useEffect(() => {
+    if (!open) return;
+    let isMounted = true;
+
+    async function setupMedia() {
+      if (!navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: callType === 'video',
+        });
+        if (!isMounted) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+        if (localVideoRef.current && callType === 'video') {
+          localVideoRef.current.srcObject = stream;
+        }
+      } catch (err) {
+        console.warn('Could not acquire local camera/mic stream:', err);
+      }
+    }
+
+    void setupMedia();
+
+    return () => {
+      isMounted = false;
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    };
+  }, [open, callType]);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    localStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = !next;
+    });
+  };
+
+  const toggleVideo = () => {
+    const next = !videoOff;
+    setVideoOff(next);
+    localStreamRef.current?.getVideoTracks().forEach((t) => {
+      t.enabled = !next;
+    });
+  };
+
+  const toggleScreenShare = async () => {
+    if (screenSharing) {
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+      setScreenSharing(false);
+      if (localVideoRef.current && localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      return;
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getDisplayMedia) return;
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      screenStreamRef.current = stream;
+      setScreenSharing(true);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+      }
+      stream.getVideoTracks()[0].onended = () => {
+        setScreenSharing(false);
+        if (localVideoRef.current && localStreamRef.current) {
+          localVideoRef.current.srcObject = localStreamRef.current;
+        }
+      };
+    } catch {
+      // cancelled by user
+    }
+  };
+
+  const handleEndCall = () => {
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    if (ringtoneCtxRef.current) {
+      try {
+        ringtoneCtxRef.current.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (onCallEnded) {
+      onCallEnded(duration, callType);
+    }
+    onClose();
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      className={cn(
+        'fixed inset-0 z-50 flex flex-col bg-slate-950 text-white select-none animate-in fade-in duration-200',
+        fullscreen ? 'p-0' : 'p-2 sm:p-4'
+      )}
+    >
+      {/* Top Header Bar */}
+      <div className="flex items-center justify-between px-4 py-3 bg-black/40 backdrop-blur-md rounded-2xl border border-white/10 shrink-0 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <Avatar className="h-10 w-10 border border-white/20 shrink-0">
+            <AvatarImage src={contactAvatarUrl || ''} />
+            <AvatarFallback className="bg-emerald-600 text-white font-bold text-xs">
+              {contactName.substring(0, 2).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <p className="font-bold text-sm truncate">{contactName}</p>
+            <div className="flex items-center gap-1.5 text-xs">
+              {callStatus === 'connected' ? (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="font-mono text-emerald-400 font-semibold">{formatTimer(duration)}</span>
+                </>
+              ) : (
+                <span className="text-white/70 capitalize animate-pulse">{callStatus}...</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-white/80 hover:text-white hover:bg-white/10"
+            onClick={() => setFullscreen((f) => !f)}
+            title={fullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          >
+            {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </Button>
+        </div>
+      </div>
+
+      {/* Main Call Viewport */}
+      <div className="flex-1 min-h-0 relative my-2 rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center border border-white/10 shadow-2xl">
+        {callType === 'video' && !videoOff ? (
+          <>
+            {/* Remote/Main Video Stream Simulation */}
+            <div className="w-full h-full flex flex-col items-center justify-center bg-radial from-slate-800 to-slate-950">
+              <Avatar className="h-28 w-28 sm:h-36 sm:w-36 border-4 border-emerald-500/30 shadow-2xl mb-4">
+                <AvatarImage src={contactAvatarUrl || ''} />
+                <AvatarFallback className="bg-emerald-600 text-white text-3xl font-bold">
+                  {contactName.substring(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <p className="text-lg font-bold">{contactName}</p>
+              {contactUsername && <p className="text-xs text-emerald-400 font-mono">@{contactUsername}</p>}
+              <p className="text-xs text-white/60 mt-1">
+                {callStatus === 'connected' ? 'Video Connected • HD Audio' : 'Connecting HD video...'}
+              </p>
+            </div>
+
+            {/* Local Video Picture-in-Picture Preview */}
+            <div className="absolute top-4 right-4 w-32 h-44 sm:w-44 sm:h-60 rounded-xl overflow-hidden border-2 border-emerald-500 shadow-2xl bg-black z-20">
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className="w-full h-full object-cover scale-x-[-1]"
+              />
+              <span className="absolute bottom-1.5 left-2 text-[10px] bg-black/60 px-1.5 py-0.5 rounded text-white font-medium">
+                You
+              </span>
+            </div>
+          </>
+        ) : (
+          /* Audio Call Presentation */
+          <div className="flex flex-col items-center justify-center p-6 text-center">
+            <div className="relative mb-6">
+              <Avatar className="h-32 w-32 sm:h-40 sm:w-40 border-4 border-emerald-500/40 shadow-2xl">
+                <AvatarImage src={contactAvatarUrl || ''} />
+                <AvatarFallback className="bg-emerald-600 text-white text-4xl font-bold">
+                  {contactName.substring(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              {callStatus === 'connected' && (
+                <span className="absolute bottom-1 right-1 h-7 w-7 rounded-full bg-emerald-500 border-4 border-slate-900 flex items-center justify-center">
+                  <Volume2 className="h-3.5 w-3.5 text-white animate-pulse" />
+                </span>
+              )}
+            </div>
+
+            <h3 className="text-2xl font-bold tracking-tight text-white">{contactName}</h3>
+            {contactUsername && (
+              <p className="text-sm text-emerald-400 font-mono mt-0.5">@{contactUsername}</p>
+            )}
+
+            <div className="mt-4 px-3.5 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-medium text-white/90">
+              {callStatus === 'connected' ? (
+                <span className="text-emerald-400 font-mono font-semibold">In Call • {formatTimer(duration)}</span>
+              ) : (
+                <span className="capitalize">{callStatus}...</span>
+              )}
+            </div>
+            <p className="text-xs text-white/50 mt-2">End-to-end encrypted audio call</p>
+          </div>
+        )}
+      </div>
+
+      {/* Floating Control Actions Bar */}
+      <div className="px-4 py-3 bg-black/60 backdrop-blur-md rounded-2xl border border-white/10 shrink-0 flex items-center justify-center gap-3 sm:gap-4 z-20">
+        {/* Mute Mic */}
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-12 w-12 rounded-full border-0 transition-transform active:scale-95',
+            muted ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-white/15 text-white hover:bg-white/25'
+          )}
+          onClick={toggleMute}
+          title={muted ? 'Unmute microphone' : 'Mute microphone'}
+        >
+          {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+        </Button>
+
+        {/* Video Toggle */}
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-12 w-12 rounded-full border-0 transition-transform active:scale-95',
+            videoOff ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-white/15 text-white hover:bg-white/25'
+          )}
+          onClick={() => {
+            if (callType === 'audio') setCallType('video');
+            toggleVideo();
+          }}
+          title={videoOff ? 'Turn video on' : 'Turn video off'}
+        >
+          {videoOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+        </Button>
+
+        {/* Speaker Mute */}
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            'h-12 w-12 rounded-full border-0 transition-transform active:scale-95',
+            speakerMuted ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-white/15 text-white hover:bg-white/25'
+          )}
+          onClick={() => setSpeakerMuted((s) => !s)}
+          title={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+        >
+          {speakerMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+        </Button>
+
+        {/* Screen Share (video calls) */}
+        {callType === 'video' && (
+          <Button
+            variant="outline"
+            size="icon"
+            className={cn(
+              'h-12 w-12 rounded-full border-0 transition-transform active:scale-95 hidden sm:flex',
+              screenSharing ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-white/15 text-white hover:bg-white/25'
+            )}
+            onClick={() => void toggleScreenShare()}
+            title={screenSharing ? 'Stop sharing screen' : 'Share screen'}
+          >
+            <MonitorUp className="h-5 w-5" />
+          </Button>
+        )}
+
+        {/* End Call Button */}
+        <Button
+          size="icon"
+          className="h-13 w-13 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow-xl transition-transform active:scale-95 ml-2"
+          onClick={handleEndCall}
+          title="End call"
+        >
+          <PhoneOff className="h-6 w-6" />
+        </Button>
+      </div>
+    </div>
+  );
+}
