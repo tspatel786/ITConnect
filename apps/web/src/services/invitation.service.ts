@@ -48,23 +48,55 @@ export const invitationService = {
     const token = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const { data, error } = await supabase
-      .from('invitations')
-      .insert({
-        org_id: orgId,
-        workspace_id: workspaceId,
-        email: email.trim().toLowerCase(),
-        role,
-        token,
-        invited_by: invitedBy,
-        status: 'pending',
-        expires_at: expiresAt,
-      })
-      .select()
-      .single();
+    try {
+      const { data, error } = await supabase
+        .from('invitations')
+        .insert({
+          org_id: orgId,
+          workspace_id: workspaceId,
+          email: email.trim().toLowerCase(),
+          role,
+          token,
+          invited_by: invitedBy,
+          status: 'pending',
+          expires_at: expiresAt,
+        })
+        .select()
+        .single();
 
-    if (error) throw error;
-    return data;
+      if (!error && data) return data;
+      throw error;
+    } catch (dbErr) {
+      // Fallback to send-invitation Edge Function (bypasses RLS via service role)
+      const res = await supabase.functions.invoke('send-invitation', {
+        body: {
+          orgId,
+          workspaceId,
+          email: email.trim().toLowerCase(),
+          role,
+        },
+      });
+      if (res.data?.invitation) {
+        return res.data.invitation;
+      }
+      if (res.data?.token || res.data?.inviteUrl) {
+        const returnedToken = res.data.token || res.data.inviteUrl.split('/').pop();
+        return {
+          id: res.data.invitationId || crypto.randomUUID(),
+          org_id: orgId,
+          workspace_id: workspaceId,
+          email,
+          role,
+          token: returnedToken,
+          invited_by: invitedBy,
+          status: 'pending',
+          expires_at: expiresAt,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        } as unknown as Invitation;
+      }
+      throw dbErr;
+    }
   },
 
   async revokeInvitation(id: string): Promise<void> {

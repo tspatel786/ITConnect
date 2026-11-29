@@ -63,7 +63,7 @@ export function InviteMemberModal({
 
     setLoading(true);
     try {
-      const validWsId = workspaceId && workspaceId !== 'default' ? workspaceId : null;
+      const validWsId = workspaceId && workspaceId !== 'default' && workspaceId !== 'none' ? workspaceId : null;
       const invitation = await invitationService.createInvitation({
         orgId,
         workspaceId: validWsId,
@@ -183,7 +183,7 @@ export function InviteMemberModal({
                     <SelectValue placeholder="Choose a workspace" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">No specific workspace</SelectItem>
+                    <SelectItem value="none">No specific workspace</SelectItem>
                     {workspaces.map((ws) => (
                       <SelectItem key={ws.id} value={ws.id}>
                         {ws.name}
