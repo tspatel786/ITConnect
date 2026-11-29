@@ -172,10 +172,10 @@ export function PersonalShell() {
   });
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="flex h-[100dvh] max-h-[100dvh] overflow-hidden bg-background">
       {/* Left Personal Sidebar (WhatsApp Style) */}
-      <aside className={cn('w-full md:w-80 border-r border-border bg-card flex flex-col shrink-0', chatId && 'hidden md:flex')}>
-        <div className="p-3 border-b border-border flex items-center justify-between gap-2">
+      <aside className={cn('w-full md:w-80 border-r border-border bg-card flex flex-col shrink-0 h-full max-h-full overflow-hidden', chatId && 'hidden md:flex')}>
+        <div className="p-3 border-b border-border flex items-center justify-between gap-2 shrink-0 sticky top-0 z-20 bg-card">
           <div className="flex items-center gap-2.5 min-w-0">
             <Avatar className="h-9 w-9">
               <AvatarImage src={profile?.avatar_url || ''} />
@@ -224,7 +224,7 @@ export function PersonalShell() {
         </div>
 
         {/* Search */}
-        <div className="p-2.5 border-b border-border">
+        <div className="p-2.5 border-b border-border shrink-0 sticky top-[57px] z-10 bg-card">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
@@ -237,7 +237,7 @@ export function PersonalShell() {
         </div>
 
         {/* Chat List (WhatsApp Style) */}
-        <ScrollArea className="flex-1 p-2">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2">
           {isLoading ? (
             <p className="text-xs text-muted-foreground text-center py-8">Loading chats...</p>
           ) : filteredChats.length === 0 ? (
@@ -297,10 +297,10 @@ export function PersonalShell() {
               })}
             </div>
           )}
-        </ScrollArea>
+        </div>
 
         {/* Footer */}
-        <div className="p-2.5 border-t border-border flex items-center justify-between">
+        <div className="p-2.5 border-t border-border flex items-center justify-between shrink-0 sticky bottom-0 z-20 bg-card pb-[max(0.625rem,env(safe-area-inset-bottom))]">
           <Button
             variant="ghost"
             size="sm"
@@ -326,7 +326,7 @@ export function PersonalShell() {
       </aside>
 
       {/* Main chat pane */}
-      <main className={cn('flex-1 flex flex-col overflow-hidden', !chatId && 'hidden md:flex')}>
+      <main className={cn('flex-1 min-h-0 flex flex-col h-full max-h-full overflow-hidden', !chatId && 'hidden md:flex')}>
         <Outlet context={{ openNewChat: () => setNewChatOpen(true), openSetUsername: () => setSetUsernameOpen(true) }} />
       </main>
 

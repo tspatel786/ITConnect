@@ -233,8 +233,8 @@ export function GroupView() {
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      <header className="h-14 border-b border-border bg-card px-4 flex items-center gap-3 shrink-0 z-10">
+    <div className="flex flex-col h-full max-h-full overflow-hidden">
+      <header className="h-14 border-b border-border bg-card px-4 flex items-center gap-3 shrink-0 sticky top-0 z-20 shadow-xs">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <Users className="h-5 w-5 text-muted-foreground shrink-0" />
           <span className="font-semibold text-sm truncate">{group?.name || 'Group'}</span>
@@ -306,7 +306,7 @@ export function GroupView() {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto" onScroll={handleScroll}>
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain" onScroll={handleScroll}>
         {isLoading ? (
           <div className="p-4 space-y-4">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -493,7 +493,7 @@ export function GroupView() {
       </div>
 
       {/* Composer */}
-      <div className="px-4 pb-4 shrink-0">
+      <div className="px-2.5 sm:px-4 py-2 border-t border-border bg-card shrink-0 sticky bottom-0 z-20 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-xs">
         <div className="h-5 px-1 mb-1">
           {typingText && (
             <span className="text-xs text-muted-foreground italic">{typingText}</span>

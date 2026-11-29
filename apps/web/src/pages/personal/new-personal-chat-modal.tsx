@@ -111,7 +111,7 @@ export function NewPersonalChatModal({
           />
         </div>
 
-        <ScrollArea className="h-64 rounded-xl border border-border p-1 bg-muted/10">
+        <div className="h-60 sm:h-72 max-h-[50dvh] overflow-y-auto overscroll-contain rounded-xl border border-border p-1 bg-muted/10">
           {searching ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
@@ -171,7 +171,7 @@ export function NewPersonalChatModal({
               ))}
             </div>
           )}
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );

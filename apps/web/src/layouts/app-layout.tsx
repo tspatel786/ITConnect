@@ -765,7 +765,7 @@ export function AppLayout() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="flex h-[100dvh] max-h-[100dvh] overflow-hidden bg-background">
       {/* Create Channel & New DM Modals */}
       {user && (
         <>
@@ -834,9 +834,9 @@ export function AppLayout() {
       </Sheet>
 
       {/* Main app column */}
-      <div className="flex flex-col flex-1 overflow-hidden">
+      <div className="flex flex-col flex-1 min-h-0 h-full max-h-full overflow-hidden">
         {/* Top header */}
-        <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-4 shrink-0 z-10">
+        <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-4 shrink-0 sticky top-0 z-20">
           <div className="flex items-center gap-3">
             <Button
               variant="ghost"
@@ -940,7 +940,7 @@ export function AppLayout() {
         </header>
 
         {/* Main content */}
-        <main className="flex-1 overflow-auto bg-background">
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background">
           <Outlet />
         </main>
       </div>

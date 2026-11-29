@@ -487,9 +487,9 @@ export function DmView() {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full max-h-full overflow-hidden">
       {/* Header */}
-      <div className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-3 shrink-0">
+      <div className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-3 shrink-0 sticky top-0 z-20 shadow-xs">
         <div className="flex items-center gap-3">
           {isGroup ? (
             <div className="relative h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center font-semibold text-sm text-primary shrink-0">
@@ -553,8 +553,8 @@ export function DmView() {
       </div>
 
       {/* Message list */}
-      <div className="flex-1 overflow-hidden relative">
-        <div className="h-full overflow-y-auto" onScroll={handleScroll}>
+      <div className="flex-1 min-h-0 overflow-hidden relative">
+        <div className="h-full overflow-y-auto overscroll-contain" onScroll={handleScroll}>
           {isLoading ? (
             <div className="p-4 space-y-4">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -679,7 +679,7 @@ export function DmView() {
       </div>
 
       {/* Composer */}
-      <div className="px-2.5 sm:px-4 py-2 sm:py-3 border-t border-border bg-card shrink-0">
+      <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 border-t border-border bg-card shrink-0 sticky bottom-0 z-20 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-xs">
         {typingText && (
           <p className="text-xs text-muted-foreground italic mb-1 px-1">{typingText}</p>
         )}
