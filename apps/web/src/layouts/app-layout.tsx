@@ -307,6 +307,11 @@ export function AppLayout() {
     setSidebarUnreadTotal(totalUnread);
   }, [totalUnread, setSidebarUnreadTotal]);
 
+  // Auto-close mobile drawer on route change
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [location.pathname, setMobileSidebarOpen]);
+
   // Effective workspace ID (handles /w/default or uninitialized params)
   const effectiveWsId =
     (workspaceId && workspaceId !== 'default' ? workspaceId : currentWorkspace?.id) ||

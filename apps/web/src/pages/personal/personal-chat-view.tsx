@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isToday, isYesterday } from 'date-fns';
 import {
@@ -10,6 +10,7 @@ import {
   MoreVertical,
   Reply,
   Trash2,
+  ChevronLeft,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
@@ -207,7 +208,14 @@ export function PersonalChatView() {
   return (
     <div className="flex flex-col h-full">
       <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Link
+            to="/personal"
+            className="md:hidden p-1.5 -ml-1 text-muted-foreground hover:text-foreground rounded-md hover:bg-accent shrink-0"
+            title="Back to chats"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </Link>
           <Avatar className="h-9 w-9">
             <AvatarImage src={activeChat?.other_user?.avatar_url || ''} />
             <AvatarFallback className="text-xs">
