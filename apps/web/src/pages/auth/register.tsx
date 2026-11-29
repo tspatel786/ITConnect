@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Link } from 'react-router-dom';
-import { Loader2, MailCheck } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Loader2, MailCheck, ShieldCheck, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { authService } from '@/services/auth.service';
+import { supabase } from '@/lib/supabase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
@@ -38,9 +39,19 @@ const registerSchema = z
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function RegisterPage() {
+  const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const form = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
@@ -62,7 +73,8 @@ export function RegisterPage() {
       });
       setSubmittedEmail(values.email);
       setIsSuccess(true);
-      toast.success('Registration successful!');
+      setResendCooldown(60);
+      toast.success('Registration initiated! Please enter the OTP sent to your email.');
     } catch (error: unknown) {
       const err = error as Error;
       toast.error(err?.message || 'Failed to create account.');
@@ -71,24 +83,103 @@ export function RegisterPage() {
     }
   };
 
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpCode || otpCode.trim().length < 6) {
+      toast.error('Please enter the 6-digit OTP code.');
+      return;
+    }
+    setIsVerifying(true);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: submittedEmail.trim().toLowerCase(),
+        token: otpCode.trim(),
+        type: 'signup',
+      });
+      if (error) throw error;
+      toast.success('Email verified successfully! Welcome to ITConnect.');
+      navigate('/w/default');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Invalid or expired OTP code.');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0) return;
+    setIsVerifying(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: submittedEmail.trim().toLowerCase(),
+      });
+      if (error) throw error;
+      setResendCooldown(60);
+      toast.success('New OTP sent to your email.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to resend OTP.');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   if (isSuccess) {
     return (
       <Card className="w-full shadow-lg border-border text-center">
         <CardHeader className="space-y-3">
-          <div className="mx-auto h-12 w-12 rounded-full bg-primary/10 text-primary flex items-center justify-center">
-            <MailCheck className="h-6 w-6" />
+          <div className="mx-auto h-12 w-12 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
+            <ShieldCheck className="h-6 w-6" />
           </div>
-          <CardTitle className="text-2xl font-bold tracking-tight">Check your email</CardTitle>
+          <CardTitle className="text-2xl font-bold tracking-tight">Enter Verification OTP</CardTitle>
           <CardDescription className="max-w-xs mx-auto text-sm">
-            We sent a verification link to <span className="font-semibold text-foreground">{submittedEmail}</span>.
-            Please verify your email to activate your account.
+            We sent a 6-digit verification code from <strong className="text-foreground">invites@solapurlive247.in</strong> to{' '}
+            <span className="font-semibold text-foreground">{submittedEmail}</span>.
           </CardDescription>
         </CardHeader>
-        <CardFooter className="flex justify-center border-t border-border pt-4">
-          <Link to="/login">
-            <Button variant="outline" className="w-full">
-              Back to Sign In
+
+        <CardContent>
+          <form onSubmit={handleVerifyOtp} className="space-y-4 max-w-xs mx-auto">
+            <div className="space-y-1.5 text-left">
+              <label htmlFor="otp-input" className="text-xs font-medium text-foreground">
+                6-Digit OTP Code
+              </label>
+              <Input
+                id="otp-input"
+                type="text"
+                placeholder="123456"
+                maxLength={8}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                className="text-center font-mono tracking-widest text-lg font-bold"
+                autoFocus
+                required
+                disabled={isVerifying}
+              />
+            </div>
+
+            <Button type="submit" className="w-full" disabled={isVerifying || otpCode.length < 6}>
+              {isVerifying && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Verify OTP & Sign In
             </Button>
+
+            <div className="pt-2 text-xs text-muted-foreground flex items-center justify-center gap-2">
+              <span>Didn&apos;t receive code?</span>
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={resendCooldown > 0 || isVerifying}
+                className="text-primary font-semibold hover:underline disabled:opacity-50"
+              >
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+              </button>
+            </div>
+          </form>
+        </CardContent>
+
+        <CardFooter className="flex justify-center border-t border-border pt-4">
+          <Link to="/login" className="text-xs text-muted-foreground hover:underline">
+            Back to Sign In
           </Link>
         </CardFooter>
       </Card>
@@ -173,7 +264,7 @@ export function RegisterPage() {
                   <FormControl>
                     <Input
                       type="password"
-                      placeholder="Re-enter password"
+                      placeholder="Re-enter your password"
                       autoComplete="new-password"
                       disabled={isLoading}
                       {...field}
@@ -184,7 +275,7 @@ export function RegisterPage() {
               )}
             />
 
-            <Button type="submit" className="w-full mt-2" disabled={isLoading}>
+            <Button type="submit" className="w-full" disabled={isLoading}>
               {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create Account
             </Button>
