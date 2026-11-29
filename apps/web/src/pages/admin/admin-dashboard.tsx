@@ -287,7 +287,7 @@ function InviteModal({
     mutationFn: () => adminService.sendInvitation(orgId, email, role, userId),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['admin-invitations', orgId] });
-      const link = `${window.location.origin}/accept-invite?token=${data.token}`;
+      const link = `${window.location.origin}/invite/${data.token}`;
       setInviteLink(link);
       toast.success('Invitation sent!');
     },

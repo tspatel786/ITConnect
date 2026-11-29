@@ -238,22 +238,43 @@ export const adminService = {
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const { data, error } = await supabase
-      .from('invitations')
-      .insert({
-        org_id: orgId,
-        email,
-        role,
-        invited_by: invitedBy,
-        token,
-        status: 'pending',
-        expires_at: expiresAt,
-      })
-      .select()
-      .single();
+    try {
+      const { data, error } = await supabase
+        .from('invitations')
+        .insert({
+          org_id: orgId,
+          email,
+          role,
+          invited_by: invitedBy,
+          token,
+          status: 'pending',
+          expires_at: expiresAt,
+        })
+        .select()
+        .single();
 
-    if (error) throw error;
-    return data;
+      if (!error && data) return data;
+      throw error;
+    } catch (dbErr) {
+      const res = await supabase.functions.invoke('send-invitation', {
+        body: { orgId, email, role },
+      });
+      if (res.data?.invitation) return res.data.invitation;
+      if (res.data?.token || res.data?.inviteUrl) {
+        return {
+          id: res.data.invitationId || crypto.randomUUID(),
+          org_id: orgId,
+          email,
+          role,
+          token: res.data.token || res.data.inviteUrl.split('/').pop(),
+          invited_by: invitedBy,
+          status: 'pending',
+          expires_at: expiresAt,
+          created_at: new Date().toISOString(),
+        };
+      }
+      throw dbErr;
+    }
   },
 
   /**

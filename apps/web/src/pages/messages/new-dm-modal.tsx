@@ -17,6 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { dmService } from '@/services/dm.service';
 
 function getInitials(name?: string | null) {
@@ -48,7 +49,12 @@ interface NewDmModalProps {
 }
 
 export function NewDmModal({ open, onOpenChange }: NewDmModalProps) {
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+  const { workspaceId: paramWsId } = useParams<{ workspaceId: string }>();
+  const { currentWorkspace, workspaces } = useWorkspace();
+  const workspaceId =
+    (paramWsId && paramWsId !== 'default' ? paramWsId : currentWorkspace?.id) ||
+    workspaces[0]?.id ||
+    '';
   const navigate = useNavigate();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -71,8 +77,8 @@ export function NewDmModal({ open, onOpenChange }: NewDmModalProps) {
 
   const { data: allMembers = [], isLoading } = useQuery({
     queryKey: ['workspace-members', workspaceId],
-    queryFn: () => dmService.getWorkspaceMembers(workspaceId!),
-    enabled: !!workspaceId && open,
+    queryFn: () => dmService.getWorkspaceMembers(workspaceId),
+    enabled: !!workspaceId && workspaceId !== 'default' && open,
   });
 
   const otherMembers = (allMembers as WorkspaceMember[]).filter((m) => m.user_id !== user?.id);

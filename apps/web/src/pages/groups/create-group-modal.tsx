@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Users, Check, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { dmService } from '@/services/dm.service';
 import { groupService } from '@/services/group.service';
 import {
@@ -28,7 +29,12 @@ interface CreateGroupModalProps {
 }
 
 export function CreateGroupModal({ open, onOpenChange }: CreateGroupModalProps) {
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+  const { workspaceId: paramWsId } = useParams<{ workspaceId: string }>();
+  const { currentWorkspace, workspaces } = useWorkspace();
+  const workspaceId =
+    (paramWsId && paramWsId !== 'default' ? paramWsId : currentWorkspace?.id) ||
+    workspaces[0]?.id ||
+    '';
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -41,8 +47,8 @@ export function CreateGroupModal({ open, onOpenChange }: CreateGroupModalProps) 
 
   const { data: members = [] } = useQuery({
     queryKey: ['workspace-members-picker', workspaceId],
-    enabled: open && !!workspaceId,
-    queryFn: () => dmService.getWorkspaceMembers(workspaceId!),
+    enabled: open && !!workspaceId && workspaceId !== 'default',
+    queryFn: () => dmService.getWorkspaceMembers(workspaceId),
   });
 
   const otherMembers = useMemo(

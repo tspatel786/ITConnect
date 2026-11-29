@@ -307,6 +307,12 @@ export function AppLayout() {
     setSidebarUnreadTotal(totalUnread);
   }, [totalUnread, setSidebarUnreadTotal]);
 
+  // Effective workspace ID (handles /w/default or uninitialized params)
+  const effectiveWsId =
+    (workspaceId && workspaceId !== 'default' ? workspaceId : currentWorkspace?.id) ||
+    workspaces[0]?.id ||
+    '';
+
   // Modals state
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
   const [newDmOpen, setNewDmOpen] = useState(false);
@@ -746,12 +752,12 @@ export function AppLayout() {
   return (
     <div className="flex h-screen overflow-hidden bg-background">
       {/* Create Channel & New DM Modals */}
-      {user && workspaceId && (
+      {user && (
         <>
           <CreateChannelModal
             open={createChannelOpen}
             onClose={() => setCreateChannelOpen(false)}
-            workspaceId={workspaceId}
+            workspaceId={effectiveWsId}
             userId={user.id}
             onCreated={() => {
               channelsQuery.refetch();

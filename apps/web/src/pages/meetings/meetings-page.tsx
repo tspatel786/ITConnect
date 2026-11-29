@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { meetingService, type MeetingRoomJoinInfo } from '@/services/meeting.service';
 import type { Meeting } from '@/types';
 import { MeetingRoomModal } from './meeting-room-modal';
@@ -41,7 +42,12 @@ import {
 } from '@/components/ui/select';
 
 export function MeetingsPage() {
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+  const { workspaceId: paramWsId } = useParams<{ workspaceId: string }>();
+  const { currentWorkspace, workspaces } = useWorkspace();
+  const workspaceId =
+    (paramWsId && paramWsId !== 'default' ? paramWsId : currentWorkspace?.id) ||
+    workspaces[0]?.id ||
+    '';
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -58,8 +64,8 @@ export function MeetingsPage() {
 
   const { data: meetings = [], isLoading } = useQuery({
     queryKey: ['workspace-meetings', workspaceId],
-    enabled: !!workspaceId,
-    queryFn: () => meetingService.getWorkspaceMeetings(workspaceId!),
+    enabled: !!workspaceId && workspaceId !== 'default',
+    queryFn: () => meetingService.getWorkspaceMeetings(workspaceId),
   });
 
   const handleJoin = async (meeting: Meeting) => {

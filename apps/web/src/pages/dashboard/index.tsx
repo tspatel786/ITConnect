@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
+import { useWorkspace } from '@/hooks/use-workspace';
 import { useWorkspaceChannels, useWorkspaceDMs } from '@/hooks/use-workspace-data';
 import { supabase } from '@/lib/supabase';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
@@ -31,7 +32,12 @@ interface RecentMessageItem {
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+  const { workspaceId: paramWsId } = useParams<{ workspaceId: string }>();
+  const { currentWorkspace, workspaces } = useWorkspace();
+  const workspaceId =
+    (paramWsId && paramWsId !== 'default' ? paramWsId : currentWorkspace?.id) ||
+    workspaces[0]?.id ||
+    '';
   const { profile, user } = useAuth();
 
   const { data: channels = [] } = useWorkspaceChannels(workspaceId);
@@ -42,7 +48,7 @@ export function DashboardPage() {
 
   const { data: recentActivity = [], isLoading: activityLoading } = useQuery({
     queryKey: ['dashboard-recent-activity', workspaceId, channelIds.join(','), dmIds.join(',')],
-    enabled: !!workspaceId && (channelIds.length > 0 || dmIds.length > 0),
+    enabled: !!workspaceId && workspaceId !== 'default' && (channelIds.length > 0 || dmIds.length > 0),
     queryFn: async () => {
       const filters: string[] = [];
       if (channelIds.length) filters.push(`channel_id.in.(${channelIds.join(',')})`);
