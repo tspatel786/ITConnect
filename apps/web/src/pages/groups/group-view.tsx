@@ -29,6 +29,7 @@ import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachm
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
+import { EntityNotFound } from '@/components/layout/entity-not-found';
 import type { Meeting, MessageAttachment, MessageReaction } from '@/types';
 import type { MeetingRoomJoinInfo } from '@/services/meeting.service';
 import { Button } from '@/components/ui/button';
@@ -86,7 +87,7 @@ export function GroupView() {
     profile?.full_name || user?.email?.split('@')[0] || 'User'
   );
 
-  const { data: group } = useQuery({
+  const { data: group, isLoading: groupLoading, isError: groupError } = useQuery({
     queryKey: ['group', groupId],
     enabled: !!groupId,
     queryFn: () => groupService.getGroup(groupId!),
@@ -220,6 +221,16 @@ export function GroupView() {
   }, []);
 
   if (!groupId) return null;
+
+  if (!groupLoading && (groupError || !group)) {
+    return (
+      <EntityNotFound
+        entityName="Group"
+        description="This group could not be found or you do not have permission to access it."
+        backUrl={`/w/${workspaceId || 'default'}`}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col h-full overflow-hidden">

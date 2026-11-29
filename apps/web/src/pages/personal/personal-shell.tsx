@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, Outlet, useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/lib/supabase';
 import {
   MessageCircle,
   MessageCirclePlus,
@@ -36,6 +37,8 @@ export function PersonalShell() {
   const [setUsernameOpen, setSetUsernameOpen] = useState(false);
   const [search, setSearch] = useState('');
 
+  const queryClient = useQueryClient();
+
   // Prompt username if user hasn't set one yet
   useEffect(() => {
     if (profile && !profile.username) {
@@ -43,6 +46,46 @@ export function PersonalShell() {
       return () => clearTimeout(timer);
     }
   }, [profile]);
+
+  // Realtime debounced cache invalidation (~120ms, ported from HRMSWeb)
+  useEffect(() => {
+    if (!user?.id) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const triggerDebouncedRefetch = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+      }, 120);
+    };
+
+    const channel = supabase
+      .channel(`personal-shell-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'personal_chat_members', filter: `user_id=eq.${user.id}` },
+        triggerDebouncedRefetch
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          if ((payload.new as { personal_chat_id?: string })?.personal_chat_id) {
+            triggerDebouncedRefetch();
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'personal_chats' },
+        triggerDebouncedRefetch
+      )
+      .subscribe();
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [user?.id, queryClient]);
 
   const { data: chats = [], isLoading } = useQuery({
     queryKey: ['personal-chats', user?.id],

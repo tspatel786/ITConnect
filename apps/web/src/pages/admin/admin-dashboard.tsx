@@ -1039,13 +1039,15 @@ export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
-        <TabsList className="h-9">
-          <TabsTrigger value="overview" className="text-xs">Overview</TabsTrigger>
-          <TabsTrigger value="members" className="text-xs">Members</TabsTrigger>
-          <TabsTrigger value="workspaces" className="text-xs">Workspaces</TabsTrigger>
-          <TabsTrigger value="billing" className="text-xs">Billing</TabsTrigger>
-          <TabsTrigger value="audit" className="text-xs">Audit Log</TabsTrigger>
-        </TabsList>
+        <div className="overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+          <TabsList className="h-9 inline-flex w-auto min-w-full sm:min-w-0 justify-start gap-1">
+            <TabsTrigger value="overview" className="text-xs shrink-0">Overview</TabsTrigger>
+            <TabsTrigger value="members" className="text-xs shrink-0">Members</TabsTrigger>
+            <TabsTrigger value="workspaces" className="text-xs shrink-0">Workspaces</TabsTrigger>
+            <TabsTrigger value="billing" className="text-xs shrink-0">Billing</TabsTrigger>
+            <TabsTrigger value="audit" className="text-xs shrink-0">Audit Log</TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="overview" className="mt-0">
           <OverviewTab

@@ -38,6 +38,23 @@ export interface PersonalMessageWithSender extends Message {
 
 export const personalChatService = {
   async getMyPersonalChats(userId: string): Promise<PersonalChatSummary[]> {
+    // 1. High-Performance Single-RPC Call (Ported from D:\HRMSWeb chat_my_conversations)
+    try {
+      const { data: rpcData, error: rpcError } = await (supabase as unknown as {
+        rpc: (fn: string, args?: Record<string, unknown>) => Promise<{ data: PersonalChatSummary[] | null; error: unknown }>;
+      }).rpc('personal_my_chats', { p_user_id: userId });
+
+      if (!rpcError && rpcData && Array.isArray(rpcData)) {
+        return rpcData.map((c) => ({
+          ...c,
+          unread_count: Number(c.unread_count || 0),
+        }));
+      }
+    } catch {
+      // Fallback below if RPC is not yet registered on remote DB
+    }
+
+    // 2. Resilient Fallback
     const db = supabase as unknown as {
       from: (t: string) => {
         select: (c: string) => {
@@ -176,9 +193,32 @@ export const personalChatService = {
   },
 
   async startPersonalChat(otherUserId: string): Promise<string> {
+    try {
+      const { data, error } = await (supabase as unknown as {
+        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
+      }).rpc('personal_start_direct', { p_other_user_id: otherUserId });
+
+      if (!error && data) return data;
+    } catch {
+      // Fallback to legacy function name
+    }
+
     const { data, error } = await (supabase as unknown as {
       rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
     }).rpc('start_personal_chat', { p_other_user_id: otherUserId });
+
+    if (error) throw error;
+    return data;
+  },
+
+  async createGroupChat(name: string, memberIds: string[], avatarUrl?: string): Promise<string> {
+    const { data, error } = await (supabase as unknown as {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
+    }).rpc('personal_create_group', {
+      p_name: name,
+      p_member_ids: memberIds,
+      p_avatar_url: avatarUrl || null,
+    });
 
     if (error) throw error;
     return data;

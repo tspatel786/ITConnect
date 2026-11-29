@@ -36,6 +36,7 @@ import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
 import { MessageTick } from '@/components/ui/message-tick';
+import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
@@ -264,7 +265,7 @@ export function DmView() {
     loadMore,
   } = useDMMessages(conversationId!);
 
-  const { data: conversation } = useQuery({
+  const { data: conversation, isLoading: convLoading, isError: convError } = useQuery({
     queryKey: ['dm-conversation', conversationId],
     queryFn: () => dmService.getConversation(conversationId!),
     enabled: !!conversationId,
@@ -463,6 +464,16 @@ export function DmView() {
     );
   }
 
+  if (!convLoading && (convError || !conversation)) {
+    return (
+      <EntityNotFound
+        entityName="Direct Message"
+        description="This conversation could not be found or you do not have permission to view it."
+        backUrl={`/w/${workspaceId || 'default'}`}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -656,7 +667,7 @@ export function DmView() {
       </div>
 
       {/* Composer */}
-      <div className="px-4 py-3 border-t border-border bg-card shrink-0">
+      <div className="px-2.5 sm:px-4 py-2 sm:py-3 border-t border-border bg-card shrink-0">
         {typingText && (
           <p className="text-xs text-muted-foreground italic mb-1 px-1">{typingText}</p>
         )}

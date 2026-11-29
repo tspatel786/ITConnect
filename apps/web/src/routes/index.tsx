@@ -27,6 +27,10 @@ import { GroupView } from '@/pages/groups/group-view';
 import { MeetingsPage } from '@/pages/meetings/meetings-page';
 import { AcceptInvitePage } from '@/pages/auth/accept-invite';
 import { AdminDashboard } from '@/pages/admin/admin-dashboard';
+import { AccessDeniedPage } from '@/pages/access-denied';
+import { SuperAdminGuard } from '@/routes/super-admin-guard';
+import { SuperAdminLayout } from '@/layouts/super-admin-layout';
+import { SuperAdminDashboard } from '@/pages/super-admin/super-admin-dashboard';
 
 export const router = createBrowserRouter([
   {
@@ -180,6 +184,49 @@ export const router = createBrowserRouter([
           {
             path: 'audit-logs',
             element: <AdminDashboard defaultTab="audit" />,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    path: '/403',
+    element: <AccessDeniedPage />,
+  },
+  {
+    path: '/super-admin',
+    element: <SuperAdminGuard />,
+    children: [
+      {
+        element: <SuperAdminLayout />,
+        children: [
+          {
+            index: true,
+            element: <SuperAdminDashboard initialTab="overview" />,
+          },
+          {
+            path: 'organizations',
+            element: <SuperAdminDashboard initialTab="organizations" />,
+          },
+          {
+            path: 'users',
+            element: <SuperAdminDashboard initialTab="users" />,
+          },
+          {
+            path: 'billing',
+            element: <SuperAdminDashboard initialTab="billing" />,
+          },
+          {
+            path: 'audit-logs',
+            element: <SuperAdminDashboard initialTab="overview" />,
+          },
+          {
+            path: 'settings',
+            element: <SuperAdminDashboard initialTab="settings" />,
+          },
+          {
+            path: 'reports',
+            element: <SuperAdminDashboard initialTab="overview" />,
           },
         ],
       },

@@ -1,5 +1,5 @@
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -14,6 +14,7 @@ import {
   Moon,
   LogOut,
   User as UserIcon,
+  Menu,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useUIStore } from '@/stores/ui-store';
@@ -21,6 +22,7 @@ import { useWorkspaceStore } from '@/stores/workspace-store';
 import { authService } from '@/services/auth.service';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -33,9 +35,10 @@ import { cn } from '@/lib/utils';
 export function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { user, profile } = useAuth();
   const { theme, setTheme } = useUIStore();
-  const { currentOrg, currentWorkspace, workspaces, organizations, fetchOrganizations, setCurrentOrg } =
+  const { currentOrg, currentWorkspace, workspaces, fetchOrganizations, setCurrentOrg } =
     useWorkspaceStore();
 
   useEffect(() => {
@@ -47,6 +50,11 @@ export function AdminLayout() {
       });
     }
   }, [user?.id, fetchOrganizations, setCurrentOrg]);
+
+  // Close mobile drawer on route navigation
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     try {
@@ -77,91 +85,116 @@ export function AdminLayout() {
       .substring(0, 2);
   };
 
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-slate-950 text-slate-100">
+      {/* Brand header */}
+      <div className="h-14 border-b border-slate-800 px-4 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="h-8 w-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
+            IT
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-tight truncate max-w-[140px]">
+              {currentOrg?.name || 'ITConnect'}
+            </div>
+            <div className="text-[10px] text-indigo-400 font-semibold uppercase tracking-wider">
+              Admin Console
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Back to App button */}
+      <div className="p-3 border-b border-slate-800">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            const wsId = currentWorkspace?.id || workspaces[0]?.id || 'default';
+            navigate(`/w/${wsId}`);
+          }}
+          className="w-full justify-start text-xs text-slate-300 hover:text-white hover:bg-slate-800"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 mr-2" />
+          Back to Workspace
+        </Button>
+      </div>
+
+      {/* Navigation list */}
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        {navItems.map((item) => {
+          const isActive = location.pathname === item.path;
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.path}
+              to={item.path}
+              onClick={() => setMobileMenuOpen(false)}
+              className={cn(
+                'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
+                isActive
+                  ? 'bg-indigo-600 text-white font-semibold'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Footer User Profile */}
+      <div className="p-3 border-t border-slate-800 bg-slate-900/50">
+        <div className="flex items-center gap-2">
+          <Avatar className="h-8 w-8 border border-slate-700">
+            <AvatarImage src={profile?.avatar_url || ''} />
+            <AvatarFallback className="bg-indigo-900 text-indigo-200 text-xs">
+              {getInitials(profile?.full_name || user?.email)}
+            </AvatarFallback>
+          </Avatar>
+          <div className="overflow-hidden flex-1">
+            <div className="text-xs font-medium text-slate-200 truncate">
+              {profile?.full_name || 'Admin'}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate">{user?.email}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-screen overflow-hidden bg-background">
-      {/* Admin Sidebar */}
-      <aside className="w-64 border-r border-border bg-slate-950 text-slate-100 flex flex-col shrink-0">
-        {/* Brand header */}
-        <div className="h-14 border-b border-slate-800 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-sm">
-              IT
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-tight truncate max-w-[140px]">
-                {currentOrg?.name || 'ITConnect'}
-              </div>
-              <div className="text-[10px] text-indigo-400 font-semibold uppercase tracking-wider">
-                Admin Console
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Back to App button */}
-        <div className="p-3 border-b border-slate-800">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              const wsId = currentWorkspace?.id || workspaces[0]?.id || 'default';
-              navigate(`/w/${wsId}`);
-            }}
-            className="w-full justify-start text-xs text-slate-300 hover:text-white hover:bg-slate-800"
-          >
-            <ArrowLeft className="h-3.5 w-3.5 mr-2" />
-            Back to Workspace
-          </Button>
-        </div>
-
-        {/* Navigation list */}
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const isActive = location.pathname === item.path;
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={cn(
-                  'flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors',
-                  isActive
-                    ? 'bg-indigo-600 text-white font-semibold'
-                    : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Footer User Profile */}
-        <div className="p-3 border-t border-slate-800 bg-slate-900/50">
-          <div className="flex items-center gap-2">
-            <Avatar className="h-8 w-8 border border-slate-700">
-              <AvatarImage src={profile?.avatar_url || ''} />
-              <AvatarFallback className="bg-indigo-900 text-indigo-200 text-xs">
-                {getInitials(profile?.full_name || user?.email)}
-              </AvatarFallback>
-            </Avatar>
-            <div className="overflow-hidden flex-1">
-              <div className="text-xs font-medium text-slate-200 truncate">
-                {profile?.full_name || 'Admin'}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">{user?.email}</div>
-            </div>
-          </div>
-        </div>
+      {/* Desktop Admin Sidebar */}
+      <aside className="w-64 border-r border-border bg-slate-950 text-slate-100 hidden md:flex flex-col shrink-0">
+        {sidebarContent}
       </aside>
+
+      {/* Mobile Drawer (Sheet) */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side="left" className="p-0 w-72 bg-slate-950 text-slate-100 border-slate-800">
+          {sidebarContent}
+        </SheetContent>
+      </Sheet>
 
       {/* Main Admin Content Column */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* Top Header */}
-        <header className="h-14 border-b border-border bg-card px-6 flex items-center justify-between shrink-0">
-          <div className="text-sm font-semibold text-foreground">
-            System Administration
+        <header className="h-14 border-b border-border bg-card px-4 sm:px-6 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="md:hidden h-9 w-9 -ml-2 text-foreground"
+              onClick={() => setMobileMenuOpen(true)}
+              title="Open Navigation"
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+            <div className="text-sm font-semibold text-foreground truncate">
+              System Administration
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -200,7 +233,7 @@ export function AdminLayout() {
         </header>
 
         {/* Admin Page Content */}
-        <main className="flex-1 overflow-auto p-6 bg-slate-50 dark:bg-slate-900/30">
+        <main className="flex-1 overflow-auto p-4 sm:p-6 bg-slate-50 dark:bg-slate-900/30">
           <Outlet />
         </main>
       </div>

@@ -31,11 +31,12 @@ export function usePresenceHeartbeat() {
 
     const userId = user.id;
 
-    async function heartbeat() {
+    async function heartbeat(forcedStatus?: 'online' | 'away' | 'offline') {
+      const currentStatus = forcedStatus || (document.hidden ? 'away' : 'online');
       await supabase.from('user_presence').upsert(
         {
           user_id: userId,
-          status: 'online',
+          status: currentStatus,
           last_seen_at: new Date().toISOString(),
         },
         { onConflict: 'user_id' }
@@ -45,7 +46,12 @@ export function usePresenceHeartbeat() {
     // Immediate ping on mount
     heartbeat();
 
-    const interval = setInterval(heartbeat, 30_000);
+    const interval = setInterval(() => heartbeat(), 30_000);
+
+    const handleVisibility = () => {
+      heartbeat(document.hidden ? 'away' : 'online');
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     function handleUnload() {
       // Best-effort: navigator.sendBeacon isn't available for custom REST calls,
@@ -78,6 +84,7 @@ export function usePresenceHeartbeat() {
 
     return () => {
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', handleUnload);
     };
   }, [user?.id]);

@@ -30,6 +30,7 @@ import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachm
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MessageTick } from '@/components/ui/message-tick';
+import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
@@ -83,7 +84,7 @@ export function PersonalChatView() {
     profile?.full_name || 'User'
   );
 
-  const { data: chats = [] } = useQuery({
+  const { data: chats = [], isLoading: chatsLoading } = useQuery({
     queryKey: ['personal-chats', user?.id],
     enabled: !!user?.id,
     queryFn: () => personalChatService.getMyPersonalChats(user!.id),
@@ -116,12 +117,20 @@ export function PersonalChatView() {
   useEffect(() => {
     if (!chatId || !user?.id) return;
     void personalChatService.markRead(chatId, user.id);
-    const sub = personalChatService.subscribeToPersonalChat(chatId, () => {
-      void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
-      void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
-      void personalChatService.markRead(chatId, user.id);
-    });
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const debouncedRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
+        void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+        void personalChatService.markRead(chatId, user.id);
+      }, 120);
+    };
+
+    const sub = personalChatService.subscribeToPersonalChat(chatId, debouncedRefresh);
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       void supabase.removeChannel(sub);
     };
   }, [chatId, user?.id, queryClient]);
@@ -314,11 +323,21 @@ export function PersonalChatView() {
 
   if (!chatId) return null;
 
+  if (!chatsLoading && chats.length > 0 && !activeChat) {
+    return (
+      <EntityNotFound
+        entityName="Personal Chat"
+        description="This chat conversation does not exist or you are not a member of it."
+        backUrl="/personal"
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-full bg-slate-50/50 dark:bg-slate-950/40">
       {/* WhatsApp Style Chat Header */}
-      <header className="h-15 border-b border-border bg-card px-4 flex items-center justify-between gap-3 shrink-0 shadow-xs">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-14 sm:h-15 border-b border-border bg-card px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-xs">
+        <div className="flex items-center gap-2 min-w-0">
           <Link
             to="/personal"
             className="md:hidden p-1.5 -ml-1 text-muted-foreground hover:text-foreground rounded-md hover:bg-accent shrink-0"
@@ -326,8 +345,8 @@ export function PersonalChatView() {
           >
             <ChevronLeft className="h-5 w-5" />
           </Link>
-          <div className="relative">
-            <Avatar className="h-10 w-10 border border-border">
+          <div className="relative shrink-0">
+            <Avatar className="h-9 w-9 sm:h-10 sm:w-10 border border-border">
               <AvatarImage src={activeChat?.other_user?.avatar_url || ''} />
               <AvatarFallback className="text-xs font-bold bg-emerald-600/15 text-emerald-700 dark:text-emerald-400">
                 {title.substring(0, 2).toUpperCase()}
@@ -336,10 +355,10 @@ export function PersonalChatView() {
             <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-card" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <p className="text-sm font-bold truncate text-foreground">{title}</p>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="text-sm font-bold truncate text-foreground max-w-[120px] sm:max-w-xs">{title}</p>
               {otherUsername && (
-                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono font-medium">
+                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono font-medium truncate max-w-[90px] sm:max-w-none">
                   {otherUsername}
                 </span>
               )}
@@ -350,7 +369,7 @@ export function PersonalChatView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <Button
             variant="ghost"
             size="icon"
@@ -448,7 +467,7 @@ export function PersonalChatView() {
                     </span>
                   </div>
                 )}
-                <div className={cn('group flex flex-col max-w-[82%]', isMe ? 'ml-auto items-end' : 'items-start')}>
+                <div className={cn('group flex flex-col max-w-[88%] sm:max-w-[80%]', isMe ? 'ml-auto items-end' : 'items-start')}>
                   <div
                     className={cn(
                       'rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-shadow',
@@ -529,11 +548,11 @@ export function PersonalChatView() {
       </div>
 
       {/* WhatsApp Style Bottom Bar */}
-      <div className="px-4 py-3 border-t border-border bg-card shrink-0">
+      <div className="px-2.5 sm:px-4 py-2 sm:py-3 border-t border-border bg-card shrink-0">
         {typingText && <p className="text-xs text-emerald-600 dark:text-emerald-400 italic mb-1 animate-pulse">{typingText}</p>}
 
         {blockStatus?.iBlocked ? (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-muted/60 border border-border rounded-xl px-4 py-3">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 bg-muted/60 border border-border rounded-xl px-3 py-2.5">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Ban className="h-4 w-4 text-destructive shrink-0" />
               <span>You have blocked this contact. Unblock to send messages or start calls.</span>
@@ -541,30 +560,30 @@ export function PersonalChatView() {
             <Button
               size="sm"
               variant="outline"
-              className="text-emerald-600 border-emerald-600/30 hover:bg-emerald-500/10 font-semibold text-xs shrink-0"
+              className="text-emerald-600 border-emerald-600/30 hover:bg-emerald-500/10 font-semibold text-xs shrink-0 w-full sm:w-auto"
               onClick={() => void handleBlockToggle()}
             >
               Unblock Contact
             </Button>
           </div>
         ) : blockStatus?.theyBlocked ? (
-          <div className="bg-muted/40 border border-border rounded-xl px-4 py-3 text-center text-xs text-muted-foreground">
+          <div className="bg-muted/40 border border-border rounded-xl px-3 py-2.5 text-center text-xs text-muted-foreground">
             You cannot send messages to this contact.
           </div>
         ) : isRecording ? (
-          <div className="flex items-center justify-between gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full bg-rose-500 animate-ping" />
-              <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">Recording Voice Note...</span>
-              <span className="font-mono text-xs font-bold text-foreground ml-2">{formatTimer(recordingSeconds)}</span>
+          <div className="flex items-center justify-between gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+              <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 truncate">Recording...</span>
+              <span className="font-mono text-xs font-bold text-foreground ml-1 shrink-0">{formatTimer(recordingSeconds)}</span>
             </div>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" className="h-8 text-xs text-muted-foreground hover:text-destructive" onClick={cancelRecording}>
-                <X className="h-4 w-4 mr-1" />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground hover:text-destructive px-2" onClick={cancelRecording}>
+                <X className="h-3.5 w-3.5 mr-1" />
                 Cancel
               </Button>
-              <Button size="sm" className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5" onClick={stopAndSendRecording}>
-                <Send className="h-3.5 w-3.5" />
+              <Button size="sm" className="h-7 bg-emerald-600 hover:bg-emerald-700 text-white gap-1 px-2.5" onClick={stopAndSendRecording}>
+                <Send className="h-3 w-3" />
                 Send
               </Button>
             </div>
@@ -575,7 +594,7 @@ export function PersonalChatView() {
               files={pendingFiles}
               onRemove={(idx) => setPendingFiles((p) => p.filter((_, i) => i !== idx))}
             />
-            <div className="flex items-end gap-1.5 px-3 py-2">
+            <div className="flex items-end gap-1 px-2 py-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -590,11 +609,11 @@ export function PersonalChatView() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-9 w-9 shrink-0 text-muted-foreground hover:text-emerald-600"
+                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-emerald-600"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach photo or document"
               >
-                <Paperclip className="h-4.5 w-4.5" />
+                <Paperclip className="h-4 w-4" />
               </Button>
 
               <Textarea
@@ -609,8 +628,8 @@ export function PersonalChatView() {
                     void handleSend();
                   }
                 }}
-                placeholder="Type a message or record voice note..."
-                className="flex-1 min-h-[38px] max-h-36 border-0 shadow-none resize-none text-sm focus-visible:ring-0 p-1.5 bg-transparent"
+                placeholder="Type a message..."
+                className="flex-1 min-h-[36px] max-h-32 border-0 shadow-none resize-none text-sm focus-visible:ring-0 p-1.5 bg-transparent"
                 rows={1}
               />
 
@@ -619,22 +638,22 @@ export function PersonalChatView() {
               {text.trim() || pendingFiles.length > 0 ? (
                 <Button
                   size="icon"
-                  className="h-9 w-9 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white"
+                  className="h-8 w-8 shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white"
                   disabled={sending}
                   onClick={() => void handleSend()}
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-3.5 w-3.5" />
                 </Button>
               ) : (
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
-                  className="h-9 w-9 shrink-0 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
+                  className="h-8 w-8 shrink-0 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
                   onClick={() => void startRecording()}
                   title="Record voice note"
                 >
-                  <Mic className="h-4.5 w-4.5" />
+                  <Mic className="h-4 w-4" />
                 </Button>
               )}
             </div>

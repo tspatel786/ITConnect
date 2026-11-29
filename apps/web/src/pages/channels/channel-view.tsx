@@ -32,6 +32,7 @@ import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachm
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MessageTick } from '@/components/ui/message-tick';
+import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
@@ -382,7 +383,7 @@ export function ChannelView() {
     profile?.full_name || user?.email?.split('@')[0] || 'User'
   );
 
-  const { data: channel } = useQuery({
+  const { data: channel, isLoading: channelLoading, isError: channelError } = useQuery({
     queryKey: ['channel', channelId],
     queryFn: () => channelService.getChannel(channelId!),
     enabled: !!channelId,
@@ -604,6 +605,16 @@ export function ChannelView() {
 
   if (!channelId) return null;
 
+  if (!channelLoading && (channelError || !channel)) {
+    return (
+      <EntityNotFound
+        entityName="Channel"
+        description="This channel could not be found or you do not have permission to access it."
+        backUrl={`/w/${workspaceId || 'default'}`}
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Channel Header */}
@@ -816,7 +827,7 @@ export function ChannelView() {
       </div>
 
       {/* Composer */}
-      <div className="px-4 pb-4 shrink-0">
+      <div className="px-2.5 pb-2.5 sm:px-4 sm:pb-4 shrink-0">
         <div className="h-5 px-1 mb-1">
           {typingText && (
             <span className="text-xs text-muted-foreground italic">{typingText}</span>
