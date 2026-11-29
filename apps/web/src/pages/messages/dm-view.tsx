@@ -35,6 +35,13 @@ import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachm
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
+import { MessageTick } from '@/components/ui/message-tick';
+import {
+  getReceiptsForMessages,
+  subscribeToReceipts,
+  insertMentions,
+  type ReceiptStatus,
+} from '@/services/message-receipts.service';
 import type { Meeting, MessageAttachment, MessageReaction } from '@/types';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
@@ -82,6 +89,7 @@ interface MessageRowProps {
   msg: MessageWithSender;
   prevMsg: MessageWithSender | null;
   currentUserId: string;
+  receiptStatus?: ReceiptStatus;
   reactions?: MessageReaction[];
   attachments?: MessageAttachment[];
   replyCount?: number;
@@ -95,6 +103,7 @@ function MessageRow({
   msg,
   prevMsg,
   currentUserId,
+  receiptStatus,
   reactions,
   attachments,
   replyCount = 0,
@@ -104,6 +113,7 @@ function MessageRow({
   onDelete,
 }: MessageRowProps) {
   const [hovering, setHovering] = useState(false);
+  const isMe = msg.sender_id === currentUserId;
 
   const isSameSender =
     prevMsg &&
@@ -140,8 +150,9 @@ function MessageRow({
         {!isSameSender && (
           <div className="flex items-baseline gap-2 mb-0.5">
             <span className="font-semibold text-sm">{msg.sender?.full_name || 'Unknown'}</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[11px] text-muted-foreground flex items-center gap-1">
               {formatTime(msg.created_at)}
+              {isMe && <MessageTick status={receiptStatus || 'sent'} />}
             </span>
           </div>
         )}
@@ -245,7 +256,13 @@ export function DmView() {
     profile?.full_name || user?.email?.split('@')[0] || 'User'
   );
 
-  const { data: messages = [], isLoading } = useDMMessages(conversationId!);
+  const {
+    messages,
+    loading: isLoading,
+    loadingMore,
+    hasMore,
+    loadMore,
+  } = useDMMessages(conversationId!);
 
   const { data: conversation } = useQuery({
     queryKey: ['dm-conversation', conversationId],
@@ -270,8 +287,31 @@ export function DmView() {
     !isGroup && otherMembers.length > 0 && isOnline(otherMembers[0]?.presence);
   const otherPresence = !isGroup && otherMembers.length > 0 ? otherMembers[0]?.presence : null;
 
-  const sortedMessages = useMemo(() => [...messages].reverse(), [messages]);
+  const sortedMessages = messages;
   const messageIds = useMemo(() => sortedMessages.map((m) => m.id), [sortedMessages]);
+
+  const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
+
+  useEffect(() => {
+    if (!user?.id || !messageIds.length) return;
+    const ownMessageIds = sortedMessages
+      .filter((m) => m.sender_id === user.id)
+      .map((m) => m.id);
+
+    if (!ownMessageIds.length) return;
+
+    getReceiptsForMessages(ownMessageIds).then((res) => {
+      setReceipts((prev) => ({ ...prev, ...res }));
+    });
+
+    const sub = subscribeToReceipts(ownMessageIds, (msgId, status) => {
+      setReceipts((prev) => ({ ...prev, [msgId]: status }));
+    });
+
+    return () => {
+      sub.unsubscribe();
+    };
+  }, [messageIds, user?.id]);
 
   const { data: reactions = [] } = useQuery({
     queryKey: ['dm-reactions', conversationId, messageIds.join(',')],
@@ -332,6 +372,9 @@ export function DmView() {
             : 'file'
           : 'text';
       const msg = await dmService.sendDM(conversationId, user.id, text, type);
+      if (text) {
+        insertMentions(msg.id, text, { conversationId }).catch(console.error);
+      }
       if (filesToSend.length > 0) {
         const wsId = workspaceId || conversation?.workspace_id || 'workspace';
         await Promise.all(
@@ -522,6 +565,19 @@ export function DmView() {
             </div>
           ) : (
             <div className="pb-4">
+              {hasMore && (
+                <div className="flex justify-center pb-3">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs text-muted-foreground hover:text-foreground h-7"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore ? 'Loading older messages...' : '↑ Load older messages'}
+                  </Button>
+                </div>
+              )}
               {sortedMessages.map((msg, idx) => {
                 const prev = idx > 0 ? sortedMessages[idx - 1] : null;
                 const showDateSep =
@@ -580,6 +636,7 @@ export function DmView() {
                         msg={msg}
                         prevMsg={prev}
                         currentUserId={user?.id || ''}
+                        receiptStatus={receipts[msg.id]}
                         reactions={reactionsByMessage[msg.id]}
                         attachments={attachmentsMap[msg.id]}
                         replyCount={replyCounts[msg.id] ?? 0}

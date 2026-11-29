@@ -22,6 +22,13 @@ import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
+import { MessageTick } from '@/components/ui/message-tick';
+import {
+  getReceiptsForMessages,
+  subscribeToReceipts,
+  insertMentions,
+  type ReceiptStatus,
+} from '@/services/message-receipts.service';
 import type { MessageReaction } from '@/types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -86,6 +93,29 @@ export function PersonalChatView() {
   const messages = useMemo(() => [...rawMessages].reverse(), [rawMessages]);
   const messageIds = useMemo(() => messages.map((m) => m.id), [messages]);
 
+  const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
+
+  useEffect(() => {
+    if (!user?.id || !messageIds.length) return;
+    const ownMessageIds = messages
+      .filter((m) => m.sender_id === user.id)
+      .map((m) => m.id);
+
+    if (!ownMessageIds.length) return;
+
+    getReceiptsForMessages(ownMessageIds).then((res) => {
+      setReceipts((prev) => ({ ...prev, ...res }));
+    });
+
+    const sub = subscribeToReceipts(ownMessageIds, (msgId, status) => {
+      setReceipts((prev) => ({ ...prev, [msgId]: status }));
+    });
+
+    return () => {
+      sub.unsubscribe();
+    };
+  }, [messageIds, user?.id]);
+
   const { data: reactions = [] } = useQuery({
     queryKey: ['personal-reactions', chatId, messageIds.join(',')],
     enabled: messageIds.length > 0,
@@ -126,6 +156,9 @@ export function PersonalChatView() {
             : 'file'
           : 'text';
       const msg = await personalChatService.sendMessage(chatId, user.id, body, type);
+      if (body) {
+        insertMentions(msg.id, body, { personalChatId: chatId }).catch(console.error);
+      }
       if (filesToSend.length > 0) {
         await Promise.all(
           filesToSend.map((f) => attachmentService.uploadForMessage(`personal-${chatId}`, msg.id, f))
@@ -254,6 +287,7 @@ export function PersonalChatView() {
                     <AttachmentList attachments={attachmentsMap[msg.id]} />
                     <div className={cn('text-[10px] mt-1 flex items-center gap-1', isMe ? 'text-primary-foreground/75 justify-end' : 'text-muted-foreground')}>
                       <span>{format(new Date(msg.created_at), 'h:mm a')}</span>
+                      {isMe && <MessageTick status={receipts[msg.id] || 'sent'} />}
                     </div>
                   </div>
                   <ReactionBar

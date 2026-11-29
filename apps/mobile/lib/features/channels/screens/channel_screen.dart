@@ -317,30 +317,7 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 InkWell(
-                                  onLongPress: () {
-                                    showModalBottomSheet(
-                                      context: context,
-                                      builder: (ctx) => SafeArea(
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 12),
-                                          child: Row(
-                                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                            children: ['👍', '❤️', '😂', '😮', '🎉']
-                                                .map(
-                                                  (e) => IconButton(
-                                                    onPressed: () {
-                                                      Navigator.pop(ctx);
-                                                      _addReaction(message.id, e);
-                                                    },
-                                                    icon: Text(e, style: const TextStyle(fontSize: 22)),
-                                                  ),
-                                                )
-                                                .toList(),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                  onLongPress: () => _showMessageActions(message, isMe),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                     decoration: BoxDecoration(
@@ -434,6 +411,260 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showMessageActions(dynamic message, bool isMe) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: ['👍', '❤️', '😂', '😮', '🎉']
+                    .map(
+                      (e) => IconButton(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _addReaction(message.id as String, e);
+                        },
+                        icon: Text(e, style: const TextStyle(fontSize: 22)),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.reply_rounded),
+              title: const Text('Reply in thread'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showThreadBottomSheet(message);
+              },
+            ),
+            if (isMe) ...[
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit message'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showEditDialog(message);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: AppColors.error),
+                title: const Text('Delete message', style: TextStyle(color: AppColors.error)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showDeleteDialog(message);
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showEditDialog(dynamic message) {
+    final ctrl = TextEditingController(text: message.content as String);
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Edit Message'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Enter new content'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final newContent = ctrl.text.trim();
+              if (newContent.isEmpty) return;
+              Navigator.pop(dCtx);
+              try {
+                await ref.read(messageRepositoryProvider).editMessage(message.id as String, newContent);
+                if (mounted) context.showSnackBar('Message updated');
+              } catch (e) {
+                if (mounted) context.showSnackBar('Failed to edit: $e', isError: true);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDeleteDialog(dynamic message) {
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Delete Message'),
+        content: const Text('Are you sure you want to delete this message?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () async {
+              Navigator.pop(dCtx);
+              try {
+                await ref.read(messageRepositoryProvider).deleteMessage(message.id as String);
+                if (mounted) context.showSnackBar('Message deleted');
+              } catch (e) {
+                if (mounted) context.showSnackBar('Failed to delete: $e', isError: true);
+              }
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showThreadBottomSheet(dynamic parentMessage) {
+    final threadController = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          height: MediaQuery.of(ctx).size.height * 0.75,
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            children: [
+              AppBar(
+                title: const Text('Thread Replies', style: TextStyle(fontSize: 16)),
+                leading: IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+                elevation: 0,
+              ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                color: AppColors.surface,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    UserAvatar(
+                      radius: 14,
+                      name: parentMessage.sender?.fullName ?? 'Member',
+                      avatarUrl: parentMessage.sender?.avatarUrl,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            parentMessage.sender?.fullName ?? 'Member',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(parentMessage.content as String, style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: FutureBuilder<List<dynamic>>(
+                  future: ref.read(messageRepositoryProvider).getThreadReplies(parentMessage.id as String),
+                  builder: (ctx, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final replies = snapshot.data ?? [];
+                    if (replies.isEmpty) {
+                      return const Center(
+                        child: Text('No replies yet. Be the first to reply!', style: TextStyle(color: AppColors.textSecondary)),
+                      );
+                    }
+                    return ListView.separated(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: replies.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final r = replies[i];
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            UserAvatar(
+                              radius: 12,
+                              name: r.sender?.fullName ?? 'Member',
+                              avatarUrl: r.sender?.avatarUrl,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(r.sender?.fullName ?? 'Member', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                  Text(r.content as String, style: const TextStyle(fontSize: 13)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: threadController,
+                          decoration: const InputDecoration(
+                            hintText: 'Reply in thread...',
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                        onPressed: () async {
+                          final text = threadController.text.trim();
+                          final user = ref.read(currentUserProvider);
+                          if (text.isEmpty || user == null) return;
+                          threadController.clear();
+                          try {
+                            await ref.read(messageRepositoryProvider).sendThreadReply(
+                                  senderId: user.id,
+                                  parentId: parentMessage.id as String,
+                                  channelId: widget.channelId,
+                                  content: text,
+                                );
+                            setSheetState(() {});
+                          } catch (e) {
+                            if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Failed: $e')));
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -104,6 +104,59 @@ class MessageRepository {
     }).eq('id', messageId);
   }
 
+  /// Fetch thread replies for a parent message.
+  Future<List<Message>> getThreadReplies(String parentId) async {
+    try {
+      final response = await _client
+          .from('messages')
+          .select('*, profiles (*)')
+          .eq('parent_id', parentId)
+          .eq('is_deleted', false)
+          .order('created_at', ascending: true);
+      return response.map(Message.fromJson).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Get reply count for a message.
+  Future<int> getReplyCount(String parentId) async {
+    try {
+      final response = await _client
+          .from('messages')
+          .select('id')
+          .eq('parent_id', parentId)
+          .eq('is_deleted', false);
+      return response.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Send a thread reply.
+  Future<Message> sendThreadReply({
+    required String senderId,
+    required String parentId,
+    String? channelId,
+    String? conversationId,
+    required String content,
+  }) async {
+    final payload = <String, dynamic>{
+      'sender_id': senderId,
+      'parent_id': parentId,
+      'content': content.trim(),
+      'type': 'text',
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (channelId != null) 'channel_id': channelId,
+    };
+    final response = await _client
+        .from('messages')
+        .insert(payload)
+        .select('*, profiles (*)')
+        .single();
+    return Message.fromJson(response);
+  }
+
   /// Subscribe to new/updated messages in a DM conversation.
   /// Returns a [RealtimeChannel] that the caller can unsubscribe from.
   RealtimeChannel subscribeToConversation(

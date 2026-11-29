@@ -1283,12 +1283,198 @@ export type Database = {
           }
         ];
       };
+      message_receipts: {
+        Row: {
+          id: string;
+          message_id: string;
+          user_id: string;
+          delivered_at: string | null;
+          read_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          message_id: string;
+          user_id: string;
+          delivered_at?: string | null;
+          read_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          message_id?: string;
+          user_id?: string;
+          delivered_at?: string | null;
+          read_at?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      mentions: {
+        Row: {
+          id: string;
+          message_id: string;
+          mentioned_user_id: string;
+          channel_id: string | null;
+          direct_conversation_id: string | null;
+          personal_chat_id: string | null;
+          is_read: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          message_id: string;
+          mentioned_user_id: string;
+          channel_id?: string | null;
+          direct_conversation_id?: string | null;
+          personal_chat_id?: string | null;
+          is_read?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          message_id?: string;
+          mentioned_user_id?: string;
+          channel_id?: string | null;
+          direct_conversation_id?: string | null;
+          personal_chat_id?: string | null;
+          is_read?: boolean;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      pinned_messages: {
+        Row: {
+          id: string;
+          message_id: string;
+          channel_id: string | null;
+          direct_conversation_id: string | null;
+          personal_chat_id: string | null;
+          pinned_by: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          message_id: string;
+          channel_id?: string | null;
+          direct_conversation_id?: string | null;
+          personal_chat_id?: string | null;
+          pinned_by: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          message_id?: string;
+          channel_id?: string | null;
+          direct_conversation_id?: string | null;
+          personal_chat_id?: string | null;
+          pinned_by?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      starred_messages: {
+        Row: {
+          id: string;
+          message_id: string;
+          user_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          message_id: string;
+          user_id: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          message_id?: string;
+          user_id?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      personal_chats: {
+        Row: {
+          id: string;
+          name: string | null;
+          is_group: boolean;
+          created_by: string | null;
+          disappearing_seconds: number | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          name?: string | null;
+          is_group?: boolean;
+          created_by?: string | null;
+          disappearing_seconds?: number | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          name?: string | null;
+          is_group?: boolean;
+          created_by?: string | null;
+          disappearing_seconds?: number | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      personal_chat_members: {
+        Row: {
+          id: string;
+          chat_id: string;
+          user_id: string;
+          role: string;
+          last_read_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          chat_id: string;
+          user_id: string;
+          role?: string;
+          last_read_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          chat_id?: string;
+          user_id?: string;
+          role?: string;
+          last_read_at?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      mark_messages_read: {
+        Args: {
+          p_user_id: string;
+          p_message_ids: string[];
+        };
+        Returns: void;
+      };
+      get_unread_mention_count: {
+        Args: {
+          p_user_id: string;
+        };
+        Returns: number;
+      };
+      start_personal_chat: {
+        Args: {
+          target_user_id: string;
+        };
+        Returns: string;
+      };
     };
     Enums: {
       [_ in never]: never;

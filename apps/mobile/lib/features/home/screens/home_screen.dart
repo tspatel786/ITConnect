@@ -53,14 +53,25 @@ class HomeScreen extends ConsumerWidget {
                   ),
                   const Divider(),
                   const SizedBox(height: 8),
-                  const Text(
-                    'ORGANIZATION',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.5,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'ORGANIZATION',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textSecondary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        icon: const Icon(Icons.add, size: 14),
+                        label: const Text('New Org', style: TextStyle(fontSize: 12)),
+                        onPressed: () => _showCreateOrgDialog(context, ref, bottomSheetContext),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   orgsAsync.when(
@@ -83,14 +94,26 @@ class HomeScreen extends ConsumerWidget {
                     error: (_, __) => const Text('Failed to load organizations'),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'WORKSPACE',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.5,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'WORKSPACE',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textSecondary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      if (currentOrg != null)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                          icon: const Icon(Icons.add, size: 14),
+                          label: const Text('New Workspace', style: TextStyle(fontSize: 12)),
+                          onPressed: () => _showCreateWorkspaceDialog(context, ref, bottomSheetContext, currentOrg.id),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   workspacesAsync.when(
@@ -130,6 +153,99 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
+  void _showCreateOrgDialog(BuildContext context, WidgetRef ref, BuildContext sheetCtx) {
+    final nameCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Create Organization'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Company or Team Name'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final user = ref.read(currentUserProvider);
+              if (user == null) return;
+              Navigator.pop(dCtx);
+              Navigator.pop(sheetCtx);
+              try {
+                final slug = name.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
+                final org = await ref.read(organizationServiceProvider).createOrganization(
+                  name: name,
+                  slug: slug,
+                  userId: user.id,
+                );
+                // Also create default workspace
+                await ref.read(workspaceServiceProvider).createWorkspace(
+                  orgId: org.id,
+                  name: 'General',
+                  slug: 'general',
+                  userId: user.id,
+                  isDefault: true,
+                );
+                ref.invalidate(userOrganizationsProvider);
+                ref.read(currentOrganizationProvider.notifier).state = org;
+                if (context.mounted) context.showSnackBar('Organization created!');
+              } catch (e) {
+                if (context.mounted) context.showSnackBar('Failed to create: $e', isError: true);
+              }
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showCreateWorkspaceDialog(BuildContext context, WidgetRef ref, BuildContext sheetCtx, String orgId) {
+    final nameCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Create Workspace'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Workspace Name (e.g. Engineering)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final user = ref.read(currentUserProvider);
+              if (user == null) return;
+              Navigator.pop(dCtx);
+              Navigator.pop(sheetCtx);
+              try {
+                final slug = name.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
+                final ws = await ref.read(workspaceServiceProvider).createWorkspace(
+                  orgId: orgId,
+                  name: name,
+                  slug: slug,
+                  userId: user.id,
+                );
+                ref.invalidate(orgWorkspacesProvider);
+                ref.read(currentWorkspaceProvider.notifier).state = ws;
+                if (context.mounted) context.showSnackBar('Workspace created!');
+              } catch (e) {
+                if (context.mounted) context.showSnackBar('Failed to create: $e', isError: true);
+              }
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentProfile = ref.watch(currentProfileProvider).valueOrNull;
@@ -157,11 +273,19 @@ class HomeScreen extends ConsumerWidget {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.search_rounded),
+            tooltip: 'Search',
+            onPressed: () => context.push('/search'),
+          ),
+          IconButton(
             icon: const Icon(Icons.notifications_none_rounded),
             tooltip: 'Notifications',
-            onPressed: () {
-              context.showSnackBar('No new notifications');
-            },
+            onPressed: () => context.push('/notifications'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.admin_panel_settings_outlined),
+            tooltip: 'Admin Center',
+            onPressed: () => context.push('/admin'),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 16, left: 4),

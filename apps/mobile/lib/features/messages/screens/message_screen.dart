@@ -382,6 +382,14 @@ class _MessageBubble extends StatelessWidget {
                             ),
                           ),
                         ],
+                        if (isMe) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.done_all_rounded,
+                            size: 13,
+                            color: Colors.white70,
+                          ),
+                        ],
                       ],
                     ),
                   ],

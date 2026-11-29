@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../features/admin/screens/admin_screen.dart';
+import '../features/auth/screens/accept_invite_screen.dart';
 import '../features/auth/screens/forgot_password_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/phone_login_screen.dart';
@@ -63,6 +65,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/search',
         builder: (_, __) => const SearchScreen(),
+      ),
+      GoRoute(
+        path: '/invite/:token',
+        builder: (_, state) => AcceptInviteScreen(
+          token: state.pathParameters['token']!,
+        ),
+      ),
+      GoRoute(
+        path: '/admin',
+        builder: (_, __) => const AdminScreen(),
       ),
       ShellRoute(
         builder: (_, __, child) => MainShell(child: child),

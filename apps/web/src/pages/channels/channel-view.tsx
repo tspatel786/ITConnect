@@ -31,6 +31,13 @@ import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
+import { MessageTick } from '@/components/ui/message-tick';
+import {
+  getReceiptsForMessages,
+  subscribeToReceipts,
+  insertMentions,
+  type ReceiptStatus,
+} from '@/services/message-receipts.service';
 import type { MessageAttachment, MessageReaction } from '@/types';
 
 import { Button } from '@/components/ui/button';
@@ -169,6 +176,7 @@ interface MessageItemProps {
   message: MessageWithProfile;
   isCompact: boolean;
   currentUserId: string;
+  receiptStatus?: ReceiptStatus;
   reactions?: MessageReaction[];
   attachments?: MessageAttachment[];
   replyCount?: number;
@@ -182,6 +190,7 @@ function MessageItem({
   message,
   isCompact,
   currentUserId,
+  receiptStatus,
   reactions,
   attachments,
   replyCount = 0,
@@ -191,6 +200,7 @@ function MessageItem({
   onDelete,
 }: MessageItemProps) {
   const senderName = message.sender?.full_name || 'Unknown';
+  const isOwn = message.sender_id === currentUserId;
 
   return (
     <div
@@ -200,9 +210,10 @@ function MessageItem({
       )}
     >
       {isCompact ? (
-        <div className="w-9 shrink-0 text-right">
-          <span className="text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="w-9 shrink-0 text-right flex flex-col items-end">
+          <span className="text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5">
             {formatMessageTime(message.created_at)}
+            {isOwn && <MessageTick status={receiptStatus || 'sent'} />}
           </span>
         </div>
       ) : (
@@ -216,8 +227,9 @@ function MessageItem({
         {!isCompact && (
           <div className="flex items-baseline gap-2 mb-0.5">
             <span className="text-sm font-semibold">{senderName}</span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground flex items-center gap-1">
               {formatMessageTime(message.created_at)}
+              {isOwn && <MessageTick status={receiptStatus || 'sent'} />}
             </span>
           </div>
         )}
@@ -385,13 +397,18 @@ export function ChannelView() {
     enabled: !!channelId,
   });
 
-  const { data: rawMessages = [], isLoading } = useChannelMessages(channelId!);
+  const {
+    messages: rawMessages,
+    loading: isLoading,
+    loadingMore,
+    hasMore,
+    loadMore,
+  } = useChannelMessages(channelId!);
 
   const messages = useMemo(() => {
-    const chrono = [...rawMessages].reverse();
-    if (!searchTerm.trim()) return chrono;
+    if (!searchTerm.trim()) return rawMessages;
     const q = searchTerm.toLowerCase();
-    return chrono.filter(
+    return rawMessages.filter(
       (m) =>
         m.content.toLowerCase().includes(q) ||
         (m.sender?.full_name || '').toLowerCase().includes(q)
@@ -399,6 +416,29 @@ export function ChannelView() {
   }, [rawMessages, searchTerm]);
 
   const messageIds = useMemo(() => messages.map((m) => m.id), [messages]);
+
+  const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
+
+  useEffect(() => {
+    if (!user?.id || !messageIds.length) return;
+    const ownMessageIds = messages
+      .filter((m) => m.sender_id === user.id)
+      .map((m) => m.id);
+
+    if (!ownMessageIds.length) return;
+
+    getReceiptsForMessages(ownMessageIds).then((res) => {
+      setReceipts((prev) => ({ ...prev, ...res }));
+    });
+
+    const sub = subscribeToReceipts(ownMessageIds, (msgId, status) => {
+      setReceipts((prev) => ({ ...prev, [msgId]: status }));
+    });
+
+    return () => {
+      sub.unsubscribe();
+    };
+  }, [messageIds, user?.id]);
 
   const { data: reactions = [] } = useQuery({
     queryKey: ['channel-reactions', channelId, messageIds.join(',')],
@@ -433,6 +473,9 @@ export function ChannelView() {
       const type =
         files.length > 0 ? (files[0].type.startsWith('image/') ? 'image' : 'file') : 'text';
       const msg = await channelService.sendMessage(channelId!, user!.id, text, type);
+      if (text) {
+        insertMentions(msg.id, text, { channelId }).catch(console.error);
+      }
       if (files.length > 0) {
         const wsId = workspaceId || channel?.workspace_id || 'workspace';
         await Promise.all(files.map((f) => attachmentService.uploadForMessage(wsId, msg.id, f)));
@@ -662,6 +705,19 @@ export function ChannelView() {
           </div>
         ) : (
           <div className="py-4">
+            {hasMore && (
+              <div className="flex justify-center pb-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs text-muted-foreground hover:text-foreground h-7"
+                  onClick={loadMore}
+                  disabled={loadingMore}
+                >
+                  {loadingMore ? 'Loading older messages...' : '↑ Load older messages'}
+                </Button>
+              </div>
+            )}
             {messages.map((message, index) => {
               const dateSep = getDateSeparator(index);
               const compact = isCompact(index);
@@ -734,6 +790,7 @@ export function ChannelView() {
                       message={message}
                       isCompact={compact}
                       currentUserId={user?.id || ''}
+                      receiptStatus={receipts[message.id]}
                       reactions={reactionsByMessage[message.id]}
                       attachments={attachmentsMap[message.id]}
                       replyCount={replyCounts[message.id] ?? 0}
