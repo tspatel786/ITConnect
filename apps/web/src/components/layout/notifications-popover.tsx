@@ -35,7 +35,7 @@ export function NotificationsPopover() {
   useEffect(() => {
     if (!user?.id) return;
     const ch = supabase
-      .channel(`user-notifs-${user.id}`)
+      .channel(`user-notifs-${user.id}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {

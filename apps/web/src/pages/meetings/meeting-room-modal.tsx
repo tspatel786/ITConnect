@@ -57,7 +57,7 @@ export function MeetingRoomModal({ meeting, joinInfo, onClose }: MeetingRoomModa
   useEffect(() => {
     if (!meeting?.id) return;
     const ch = supabase
-      .channel(`meeting-parts-${meeting.id}`)
+      .channel(`meeting-parts-${meeting.id}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {

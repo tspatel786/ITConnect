@@ -153,7 +153,7 @@ export const groupService = {
 
   subscribeToGroup(groupId: string, callback: () => void) {
     return supabase
-      .channel(`group-messages-${groupId}`)
+      .channel(`group-messages-${groupId}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {

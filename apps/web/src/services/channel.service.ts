@@ -155,7 +155,7 @@ export const channelService = {
     }) => void
   ) {
     return supabase
-      .channel(`channel-messages-${channelId}`)
+      .channel(`channel-messages-${channelId}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {

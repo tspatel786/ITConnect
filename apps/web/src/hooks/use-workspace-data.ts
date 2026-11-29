@@ -61,10 +61,11 @@ export interface GroupWithMember {
 export function useWorkspaceChannels(workspaceId: string | undefined) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const isValidWs = !!workspaceId && workspaceId !== 'default';
 
   const query = useQuery({
     queryKey: ['workspace-channels', workspaceId, user?.id],
-    enabled: !!workspaceId && !!user?.id,
+    enabled: isValidWs && !!user?.id,
     queryFn: async (): Promise<ChannelWithUnread[]> => {
       // 1. Fetch channels joined with the user's membership row
       const { data: memberships, error: memErr } = await supabase
@@ -123,10 +124,10 @@ export function useWorkspaceChannels(workspaceId: string | undefined) {
 
   // Realtime: re-fetch when any channel_member row changes (last_read_at updates)
   useEffect(() => {
-    if (!workspaceId || !user?.id) return;
+    if (!isValidWs || !user?.id) return;
 
     const sub = supabase
-      .channel(`sidebar-channel-members-${workspaceId}-${user.id}`)
+      .channel(`sidebar-channel-members-${workspaceId}-${user.id}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {
@@ -175,7 +176,7 @@ export function useWorkspaceDMs(
 
   const query = useQuery({
     queryKey: ['workspace-dms', workspaceId, userId],
-    enabled: !!workspaceId && !!userId,
+    enabled: !!workspaceId && workspaceId !== 'default' && !!userId,
     queryFn: async (): Promise<DMWithUnread[]> => {
       // 1. Fetch conversations where this user is a member
       const { data: myMemberships, error: myErr } = await supabase
@@ -305,10 +306,10 @@ export function useWorkspaceDMs(
 
   // Realtime: invalidate on new DM messages
   useEffect(() => {
-    if (!workspaceId || !userId) return;
+    if (!workspaceId || workspaceId === 'default' || !userId) return;
 
     const sub = supabase
-      .channel(`sidebar-dms-${workspaceId}-${userId}`)
+      .channel(`sidebar-dms-${workspaceId}-${userId}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {
@@ -367,7 +368,7 @@ export function useWorkspaceGroups(
 ) {
   const query = useQuery({
     queryKey: ['workspace-groups', workspaceId, userId],
-    enabled: !!workspaceId && !!userId,
+    enabled: !!workspaceId && workspaceId !== 'default' && !!userId,
     queryFn: async (): Promise<GroupWithMember[]> => {
       const { data, error } = await supabase
         .from('group_members')

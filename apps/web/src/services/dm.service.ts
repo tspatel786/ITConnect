@@ -155,7 +155,7 @@ export const dmService = {
     callback: (payload: unknown) => void
   ): RealtimeChannel {
     return supabase
-      .channel(`dm:${conversationId}`)
+      .channel(`dm:${conversationId}:${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {

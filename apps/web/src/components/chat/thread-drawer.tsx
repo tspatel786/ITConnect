@@ -87,7 +87,7 @@ export function ThreadDrawer({ parentMessage, onClose }: ThreadDrawerProps) {
   useEffect(() => {
     if (!parentId) return;
     const ch = supabase
-      .channel(`thread-${parentId}`)
+      .channel(`thread-${parentId}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
         'postgres_changes',
         {
