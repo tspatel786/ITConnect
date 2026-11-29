@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { organizationService } from '@/services/organization.service';
 import { workspaceService } from '@/services/workspace.service';
+import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 
@@ -33,7 +34,7 @@ export function CreateOrganizationModal({
 }: CreateOrganizationModalProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { fetchOrganizations, switchOrg, switchWorkspace } = useWorkspaceStore();
+  const { fetchOrganizations, fetchWorkspaces, switchOrg, switchWorkspace } = useWorkspaceStore();
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -94,13 +95,24 @@ export function CreateOrganizationModal({
       toast.success(`Organization "${org.name}" created successfully!`);
       await fetchOrganizations(user.id);
       switchOrg(org);
-      switchWorkspace(workspace);
+      const wsList = await fetchWorkspaces(org.id);
+      const activeWs = wsList.find((w) => w.id === workspace.id) || workspace;
+      switchWorkspace(activeWs);
+
+      try {
+        await supabase
+          .from('profiles')
+          .update({ account_mode: 'company' })
+          .eq('id', user.id);
+      } catch {
+        // non-blocking
+      }
 
       onClose();
       if (onCreated) {
-        onCreated(org.id, workspace.id);
+        onCreated(org.id, activeWs.id);
       } else {
-        navigate(`/w/${workspace.id}`);
+        navigate(`/w/${activeWs.id}`);
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to create organization';

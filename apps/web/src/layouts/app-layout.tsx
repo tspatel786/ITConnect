@@ -272,6 +272,16 @@ export function AppLayout() {
       if (!workspaceId || workspaceId === 'default') {
         navigate(`/w/${matched.id}`, { replace: true });
       }
+    } else if (currentOrg && workspaces.length === 0) {
+      void fetchWorkspaces(currentOrg.id).then((wsList) => {
+        if (wsList.length > 0) {
+          const matched = wsList.find((w) => w.id === workspaceId) ?? wsList[0];
+          switchWorkspace(matched);
+          if (!workspaceId || workspaceId === 'default') {
+            navigate(`/w/${matched.id}`, { replace: true });
+          }
+        }
+      });
     }
   }, [
     user?.id,

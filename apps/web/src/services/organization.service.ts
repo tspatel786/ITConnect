@@ -35,12 +35,34 @@ export const organizationService = {
     logoUrl = null,
     userId,
   }: CreateOrganizationParams): Promise<Organization> {
-    // 1. Insert organization
+    // 1. Ensure clean and unique slug
+    let cleanSlug = slug
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    if (!cleanSlug) {
+      cleanSlug = `org-${Date.now().toString(36)}`;
+    }
+
+    // Check if slug exists; if so, append random suffix
+    const { data: existingSlug } = await supabase
+      .from('organizations')
+      .select('id')
+      .eq('slug', cleanSlug)
+      .maybeSingle();
+
+    if (existingSlug) {
+      cleanSlug = `${cleanSlug}-${Math.random().toString(36).substring(2, 6)}`;
+    }
+
+    // 2. Insert organization
     const { data: org, error: orgError } = await supabase
       .from('organizations')
       .insert({
         name,
-        slug,
+        slug: cleanSlug,
         description,
         logo_url: logoUrl,
         created_by: userId,
@@ -50,47 +72,72 @@ export const organizationService = {
 
     if (orgError) throw orgError;
 
-    // 2. Insert org_member as owner
-    const { error: memberError } = await supabase.from('org_members').insert({
-      org_id: org.id,
-      user_id: userId,
-      role: 'owner',
-    });
+    // 3. Ensure org_member as owner (trigger create_org_defaults may have inserted it already)
+    try {
+      const { data: existingMember } = await supabase
+        .from('org_members')
+        .select('id')
+        .eq('org_id', org.id)
+        .eq('user_id', userId)
+        .maybeSingle();
 
-    if (memberError) {
-      console.error('Error adding organization owner:', memberError);
+      if (!existingMember) {
+        await supabase.from('org_members').insert({
+          org_id: org.id,
+          user_id: userId,
+          role: 'owner',
+        });
+      }
+    } catch (err) {
+      console.warn('org_member verification note:', err);
     }
 
-    // 3. Insert org_settings defaults
-    const { error: settingsError } = await supabase.from('org_settings').insert({
-      org_id: org.id,
-      max_workspaces: 5,
-      max_members_per_workspace: 100,
-      storage_limit_mb: 5120,
-      features_enabled: {
-        messaging: true,
-        channels: true,
-        video_calls: true,
-        file_sharing: true,
-      },
-    });
+    // 4. Ensure org_settings (trigger create_org_defaults may have inserted it already)
+    try {
+      const { data: existingSettings } = await supabase
+        .from('org_settings')
+        .select('id')
+        .eq('org_id', org.id)
+        .maybeSingle();
 
-    if (settingsError) {
-      console.error('Error adding organization settings:', settingsError);
+      if (!existingSettings) {
+        await supabase.from('org_settings').insert({
+          org_id: org.id,
+          max_workspaces: 5,
+          max_members_per_workspace: 100,
+          storage_limit_mb: 5120,
+          features_enabled: {
+            messaging: true,
+            channels: true,
+            video_calls: true,
+            file_sharing: true,
+          },
+        });
+      }
+    } catch (err) {
+      console.warn('org_settings verification note:', err);
     }
 
-    // 4. Insert org_branding defaults
-    const { error: brandingError } = await supabase.from('org_branding').insert({
-      org_id: org.id,
-      primary_color: '#2563eb',
-      secondary_color: '#f1f5f9',
-      logo_url: logoUrl,
-      favicon_url: null,
-      custom_domain: null,
-    });
+    // 5. Ensure org_branding (trigger create_org_defaults may have inserted it already)
+    try {
+      const { data: existingBranding } = await supabase
+        .from('org_branding')
+        .select('id')
+        .eq('org_id', org.id)
+        .maybeSingle();
 
-    if (brandingError) {
-      console.error('Error adding organization branding:', brandingError);
+      if (!existingBranding) {
+        await supabase.from('org_branding').insert({
+          org_id: org.id,
+          primary_color: '#2563eb',
+          secondary_color: '#f1f5f9',
+          logo_url: logoUrl,
+          favicon_url: null,
+          custom_domain: null,
+        });
+      }
+    } catch (err) {
+      console.warn('org_branding verification note:', err);
     }
 
     return org;

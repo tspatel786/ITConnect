@@ -29,13 +29,35 @@ export const workspaceService = {
     userId,
     isDefault = false,
   }: CreateWorkspaceParams): Promise<Workspace> {
-    // 1. Insert workspace
+    // 1. Ensure clean and unique slug within org
+    let cleanSlug = slug
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    if (!cleanSlug) {
+      cleanSlug = `ws-${Date.now().toString(36)}`;
+    }
+
+    const { data: existingSlug } = await supabase
+      .from('workspaces')
+      .select('id')
+      .eq('org_id', orgId)
+      .eq('slug', cleanSlug)
+      .maybeSingle();
+
+    if (existingSlug) {
+      cleanSlug = `${cleanSlug}-${Math.random().toString(36).substring(2, 6)}`;
+    }
+
+    // 2. Insert workspace
     const { data: workspace, error: wsError } = await supabase
       .from('workspaces')
       .insert({
         org_id: orgId,
         name,
-        slug,
+        slug: cleanSlug,
         description,
         created_by: userId,
         is_default: isDefault,
@@ -45,40 +67,59 @@ export const workspaceService = {
 
     if (wsError) throw wsError;
 
-    // 2. Insert workspace_member as admin
-    const { error: memberError } = await supabase.from('workspace_members').insert({
-      workspace_id: workspace.id,
-      user_id: userId,
-      role: 'admin',
-    });
+    // 3. Ensure workspace_member as admin (trigger create_workspace_defaults may have inserted it already)
+    try {
+      const { data: existingMember } = await supabase
+        .from('workspace_members')
+        .select('id')
+        .eq('workspace_id', workspace.id)
+        .eq('user_id', userId)
+        .maybeSingle();
 
-    if (memberError) {
-      console.error('Error inserting workspace member:', memberError);
+      if (!existingMember) {
+        await supabase.from('workspace_members').insert({
+          workspace_id: workspace.id,
+          user_id: userId,
+          role: 'admin',
+        });
+      }
+    } catch (err) {
+      console.warn('workspace_member note:', err);
     }
 
-    // 3. Create #general channel
-    const { data: generalChannel, error: channelError } = await supabase
-      .from('channels')
-      .insert({
-        workspace_id: workspace.id,
-        name: 'general',
-        slug: 'general',
-        description: 'General discussion for everyone',
-        is_private: false,
-        created_by: userId,
-      })
-      .select()
-      .single();
+    // 4. Ensure #general channel (trigger create_workspace_defaults may have created it already)
+    try {
+      const { data: existingChannel } = await supabase
+        .from('channels')
+        .select('id')
+        .eq('workspace_id', workspace.id)
+        .eq('slug', 'general')
+        .maybeSingle();
 
-    if (channelError) {
-      console.error('Error creating default general channel:', channelError);
-    } else if (generalChannel) {
-      // Add user as admin to general channel
-      await supabase.from('channel_members').insert({
-        channel_id: generalChannel.id,
-        user_id: userId,
-        role: 'admin',
-      });
+      if (!existingChannel) {
+        const { data: generalChannel } = await supabase
+          .from('channels')
+          .insert({
+            workspace_id: workspace.id,
+            name: 'general',
+            slug: 'general',
+            description: 'General discussion for everyone',
+            is_private: false,
+            created_by: userId,
+          })
+          .select()
+          .single();
+
+        if (generalChannel) {
+          await supabase.from('channel_members').insert({
+            channel_id: generalChannel.id,
+            user_id: userId,
+            role: 'admin',
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('default channel note:', err);
     }
 
     return workspace;

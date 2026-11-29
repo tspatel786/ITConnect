@@ -17,10 +17,14 @@ import {
   Volume2,
   Lock,
   ShieldCheck,
+  Copy,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
+import { isOnline } from '@/hooks/use-presence';
 import { useTypingIndicator } from '@/hooks/use-typing-indicator';
 import { personalChatService, type PersonalMessageWithSender } from '@/services/personal-chat.service';
 import { channelService } from '@/services/channel.service';
@@ -68,6 +72,10 @@ export function PersonalChatView() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [threadParent, setThreadParent] = useState<ThreadParentMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<PersonalMessageWithSender | null>(null);
+  const [editingMsg, setEditingMsg] = useState<PersonalMessageWithSender | null>(null);
+  const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Voice Note Recording
   const [isRecording, setIsRecording] = useState(false);
@@ -114,6 +122,49 @@ export function PersonalChatView() {
     enabled: !!user?.id && !!otherUserId,
     queryFn: () => personalChatService.getBlockStatus(user!.id, otherUserId!),
   });
+
+  const [presenceData, setPresenceData] = useState<{ status: string | null; last_seen_at: string | null }>({
+    status: null,
+    last_seen_at: activeChat?.other_user?.last_seen_at || null,
+  });
+
+  useEffect(() => {
+    if (!otherUserId) return;
+
+    supabase
+      .from('user_presence')
+      .select('status, last_seen_at')
+      .eq('user_id', otherUserId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setPresenceData({ status: data.status, last_seen_at: data.last_seen_at });
+        }
+      });
+
+    const channel = supabase
+      .channel(`presence-personal-${otherUserId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_presence', filter: `user_id=eq.${otherUserId}` },
+        (payload) => {
+          const row = payload.new as { status?: string; last_seen_at?: string };
+          if (row) {
+            setPresenceData({
+              status: row.status || null,
+              last_seen_at: row.last_seen_at || null,
+            });
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [otherUserId]);
+
+  const otherIsOnline = isOnline(presenceData.last_seen_at, presenceData.status);
 
   const { data: rawMessages = [], isLoading } = useQuery({
     queryKey: ['personal-messages', chatId],
@@ -217,16 +268,42 @@ export function PersonalChatView() {
   }, [messages.length]);
 
   const handleSend = async (overrideContent?: string, overrideType?: 'text' | 'image' | 'file' | 'audio', extraFiles?: File[]) => {
-    const contentToSend = overrideContent !== undefined ? overrideContent : text.trim();
+    const rawContent = overrideContent !== undefined ? overrideContent : text.trim();
     const filesToSend = extraFiles || [...pendingFiles];
-    if ((!contentToSend && filesToSend.length === 0) || !chatId || !user?.id || sending) return;
+    if ((!rawContent && filesToSend.length === 0) || !chatId || !user?.id || sending) return;
+
+    // Handle editing existing message
+    if (editingMsg && overrideContent === undefined) {
+      setSending(true);
+      try {
+        await supabase
+          .from('messages')
+          .update({ content: rawContent, is_edited: true, updated_at: new Date().toISOString() })
+          .eq('id', editingMsg.id);
+        setText('');
+        setEditingMsg(null);
+        void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
+      } catch (err) {
+        toast.error('Failed to update message');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
 
     setSending(true);
-    const body = contentToSend || 'Shared an attachment';
+    let body = rawContent || 'Shared an attachment';
+    if (replyTo && overrideContent === undefined) {
+      const author = replyTo.sender?.full_name || (replyTo.sender_id === user.id ? 'You' : title);
+      const cleanQuote = replyTo.content.startsWith('> ') ? replyTo.content.split('\n\n')[1] || replyTo.content : replyTo.content;
+      body = `> ${author}: ${cleanQuote.substring(0, 90).replace(/\n/g, ' ')}\n\n${body}`;
+    }
+
     try {
       if (overrideContent === undefined) {
         setText('');
         setPendingFiles([]);
+        setReplyTo(null);
       }
       const type = overrideType || (filesToSend.length > 0
         ? filesToSend[0].type.startsWith('image/')
@@ -250,11 +327,37 @@ export function PersonalChatView() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send');
       if (overrideContent === undefined) {
-        setText(body);
+        setText(rawContent);
         setPendingFiles(filesToSend);
       }
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleToggleReaction = async (messageId: string, emoji: string) => {
+    if (!user) return;
+    const msgReactions = reactionsByMessage[messageId] || [];
+    const hasMine = msgReactions.some((r) => r.emoji === emoji && r.user_id === user.id);
+    try {
+      if (hasMine) {
+        await channelService.removeReaction(messageId, user.id, emoji);
+      } else {
+        await channelService.addReaction(messageId, user.id, emoji);
+      }
+      void queryClient.invalidateQueries({ queryKey: ['personal-reactions', chatId] });
+    } catch {
+      toast.error('Failed to update reaction');
+    }
+  };
+
+  const handleDelete = async (messageId: string) => {
+    try {
+      await supabase.from('messages').update({ is_deleted: true }).eq('id', messageId);
+      toast.success('Message deleted');
+      void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
+    } catch {
+      toast.error('Failed to delete message');
     }
   };
 
@@ -345,6 +448,15 @@ export function PersonalChatView() {
     return format(d, 'MMMM d, yyyy');
   };
 
+  const formatLastSeen = (dateStr: string | null | undefined): string => {
+    if (!dateStr) return 'Offline';
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return 'Offline';
+    if (isToday(d)) return `today at ${format(d, 'h:mm a')}`;
+    if (isYesterday(d)) return `yesterday at ${format(d, 'h:mm a')}`;
+    return `${format(d, 'MMM d')} at ${format(d, 'h:mm a')}`;
+  };
+
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -382,7 +494,12 @@ export function PersonalChatView() {
                 {title.substring(0, 2).toUpperCase()}
               </AvatarFallback>
             </Avatar>
-            <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-card" />
+            <span
+              className={cn(
+                'absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-card',
+                otherIsOnline ? 'bg-emerald-500' : 'bg-slate-400'
+              )}
+            />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -393,9 +510,21 @@ export function PersonalChatView() {
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-muted-foreground truncate">
-              {activeChat?.other_user?.about || activeChat?.other_user?.phone || 'Online'}
-            </p>
+            {typingText ? (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium italic animate-pulse">
+                typing...
+              </p>
+            ) : otherIsOnline ? (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                Online
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted-foreground truncate">
+                {presenceData.last_seen_at
+                  ? `last seen ${formatLastSeen(presenceData.last_seen_at)}`
+                  : activeChat?.other_user?.about || 'Available on ITConnect'}
+              </p>
+            )}
           </div>
         </div>
 
@@ -488,6 +617,25 @@ export function PersonalChatView() {
               new Date(msg.created_at).toDateString() !== new Date(prev.created_at).toDateString();
             const isMe = msg.sender_id === user?.id;
 
+            let quoteAuthor: string | null = null;
+            let quoteBody: string | null = null;
+            let displayContent = msg.content;
+
+            if (msg.content.startsWith('> ')) {
+              const quoteEnd = msg.content.indexOf('\n\n');
+              if (quoteEnd !== -1) {
+                const header = msg.content.substring(2, quoteEnd);
+                const colonIdx = header.indexOf(': ');
+                if (colonIdx !== -1) {
+                  quoteAuthor = header.substring(0, colonIdx);
+                  quoteBody = header.substring(colonIdx + 2);
+                } else {
+                  quoteBody = header;
+                }
+                displayContent = msg.content.substring(quoteEnd + 2);
+              }
+            }
+
             return (
               <React.Fragment key={msg.id}>
                 {showDate && (
@@ -497,7 +645,95 @@ export function PersonalChatView() {
                     </span>
                   </div>
                 )}
-                <div className={cn('group flex flex-col max-w-[88%] sm:max-w-[80%]', isMe ? 'ml-auto items-end' : 'items-start')}>
+                <div
+                  className={cn(
+                    'group relative flex flex-col max-w-[88%] sm:max-w-[80%]',
+                    isMe ? 'ml-auto items-end' : 'items-start'
+                  )}
+                  onClick={() => setActiveActionMsgId(activeActionMsgId === msg.id ? null : msg.id)}
+                >
+                  {/* Floating Action Menu (Reactions, Reply, Copy, Edit, Delete) */}
+                  <div
+                    className={cn(
+                      'absolute -top-3.5 items-center gap-0.5 rounded-full border border-border bg-card/95 backdrop-blur-xs px-1.5 py-0.5 shadow-md z-10 transition-all',
+                      isMe ? 'right-2' : 'left-2',
+                      activeActionMsgId === msg.id ? 'flex' : 'hidden group-hover:flex'
+                    )}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        className="hover:scale-125 transition-transform p-1 text-xs"
+                        onClick={() => {
+                          setActiveActionMsgId(null);
+                          void handleToggleReaction(msg.id, emoji);
+                        }}
+                        title={`React ${emoji}`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                    <span className="w-px h-3 bg-border mx-0.5" />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        setReplyTo(msg);
+                        setActiveActionMsgId(null);
+                        inputRef.current?.focus();
+                      }}
+                      title="Reply"
+                    >
+                      <Reply className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        navigator.clipboard.writeText(displayContent);
+                        toast.success('Copied to clipboard');
+                        setActiveActionMsgId(null);
+                      }}
+                      title="Copy"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                    {isMe && !msg.is_deleted && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                          onClick={() => {
+                            setEditingMsg(msg);
+                            setText(displayContent);
+                            setActiveActionMsgId(null);
+                            inputRef.current?.focus();
+                          }}
+                          title="Edit"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-destructive hover:bg-destructive/10"
+                          onClick={() => {
+                            setActiveActionMsgId(null);
+                            void handleDelete(msg.id);
+                          }}
+                          title="Delete"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+
                   <div
                     className={cn(
                       'rounded-2xl px-3.5 py-2 text-sm shadow-xs transition-shadow',
@@ -506,7 +742,27 @@ export function PersonalChatView() {
                         : 'bg-card border border-border text-card-foreground rounded-bl-2xs'
                     )}
                   >
-                    {msg.type === 'audio' ? (
+                    {/* Quoted Message Header (WhatsApp Style) */}
+                    {quoteBody && (
+                      <div
+                        className={cn(
+                          'mb-2 rounded-lg border-l-4 px-2.5 py-1 text-xs text-left cursor-pointer transition-opacity hover:opacity-90',
+                          isMe ? 'bg-black/20 border-white text-white/95' : 'bg-emerald-500/10 border-emerald-600 text-foreground'
+                        )}
+                      >
+                        {quoteAuthor && (
+                          <p className="font-bold text-[11px] text-emerald-400 dark:text-emerald-300 truncate">{quoteAuthor}</p>
+                        )}
+                        <p className="line-clamp-2 text-xs opacity-90">{quoteBody}</p>
+                      </div>
+                    )}
+
+                    {msg.is_deleted ? (
+                      <p className="text-xs italic opacity-70 flex items-center gap-1.5 py-1">
+                        <Ban className="h-3.5 w-3.5" />
+                        This message was deleted
+                      </p>
+                    ) : msg.type === 'audio' ? (
                       <div className="space-y-1.5 py-1">
                         <div className="flex items-center gap-2">
                           <Volume2 className={cn('h-4 w-4', isMe ? 'text-white' : 'text-emerald-600')} />
@@ -518,7 +774,10 @@ export function PersonalChatView() {
                       </div>
                     ) : (
                       <>
-                        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">{msg.content}</p>
+                        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+                          {displayContent}
+                          {msg.is_edited && <span className="text-[10px] opacity-70 ml-1.5">(edited)</span>}
+                        </p>
                         <AttachmentList attachments={attachmentsMap[msg.id]} />
                       </>
                     )}
@@ -537,38 +796,8 @@ export function PersonalChatView() {
                   <ReactionBar
                     reactions={reactionsByMessage[msg.id]}
                     currentUserId={user?.id || ''}
-                    onToggleReaction={async (emoji, mine) => {
-                      if (!user) return;
-                      if (mine) await channelService.removeReaction(msg.id, user.id, emoji);
-                      else await channelService.addReaction(msg.id, user.id, emoji);
-                      void queryClient.invalidateQueries({ queryKey: ['personal-reactions', chatId] });
-                    }}
+                    onToggleReaction={(emoji) => void handleToggleReaction(msg.id, emoji)}
                   />
-
-                  <div className="hidden group-hover:flex items-center gap-1 mt-0.5">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                      onClick={() => setThreadParent(msg)}
-                      title="Reply"
-                    >
-                      <Reply className="h-3 w-3" />
-                    </Button>
-                    {isMe && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                        onClick={async () => {
-                          await supabase.from('messages').update({ is_deleted: true }).eq('id', msg.id);
-                          void queryClient.invalidateQueries({ queryKey: ['personal-messages', chatId] });
-                        }}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    )}
-                  </div>
                 </div>
               </React.Fragment>
             );
@@ -620,6 +849,40 @@ export function PersonalChatView() {
           </div>
         ) : (
           <div className="rounded-xl border border-input bg-background overflow-hidden shadow-2xs">
+            {/* WhatsApp Quoted Reply / Edit Banner */}
+            {(replyTo || editingMsg) && (
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-emerald-500/10 px-3 py-1.5 text-xs animate-in slide-in-from-bottom-2 duration-150">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-1 self-stretch rounded-full bg-emerald-600 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="font-bold text-emerald-700 dark:text-emerald-400 truncate text-[11px]">
+                      {replyTo
+                        ? `Replying to ${replyTo.sender?.full_name || (replyTo.sender_id === user?.id ? 'You' : title)}`
+                        : 'Editing Message'}
+                    </p>
+                    <p className="text-muted-foreground truncate max-w-xs sm:max-w-md text-[11px]">
+                      {replyTo
+                        ? (replyTo.content.startsWith('> ') ? replyTo.content.split('\n\n')[1] || replyTo.content : replyTo.content)
+                        : editingMsg?.content}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-5 w-5 text-muted-foreground hover:text-foreground shrink-0"
+                  onClick={() => {
+                    setReplyTo(null);
+                    if (editingMsg) {
+                      setEditingMsg(null);
+                      setText('');
+                    }
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
             <PendingAttachmentsBar
               files={pendingFiles}
               onRemove={(idx) => setPendingFiles((p) => p.filter((_, i) => i !== idx))}
@@ -647,6 +910,7 @@ export function PersonalChatView() {
               </Button>
 
               <Textarea
+                ref={inputRef}
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value);

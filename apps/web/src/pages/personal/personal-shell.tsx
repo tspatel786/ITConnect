@@ -164,7 +164,8 @@ export function PersonalShell() {
     refetchInterval: 15_000,
   });
 
-  const filteredChats = chats.filter((c) => {
+  const filteredChats = (chats || []).filter((c) => {
+    if (!c) return false;
     const label = c.is_group ? c.name || 'Group' : c.other_user?.full_name || '';
     const username = c.other_user?.username || '';
     const q = search.toLowerCase();

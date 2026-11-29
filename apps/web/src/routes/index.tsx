@@ -30,14 +30,17 @@ import { AccessDeniedPage } from '@/pages/access-denied';
 import { SuperAdminGuard } from '@/routes/super-admin-guard';
 import { SuperAdminLayout } from '@/layouts/super-admin-layout';
 import { SuperAdminDashboard } from '@/pages/super-admin/super-admin-dashboard';
+import { RouteErrorFallback } from '@/components/layout/route-error-boundary';
 
 export const router = createBrowserRouter([
   {
     path: '/',
     element: <Navigate to="/login" replace />,
+    errorElement: <RouteErrorFallback />,
   },
   {
     element: <AuthLayout />,
+    errorElement: <RouteErrorFallback />,
     children: [
       {
         path: '/login',
@@ -82,18 +85,22 @@ export const router = createBrowserRouter([
   {
     path: '/personal',
     element: <AuthGuard />,
+    errorElement: <RouteErrorFallback />,
     children: [
       {
         path: '',
         element: <PersonalShell />,
+        errorElement: <RouteErrorFallback />,
         children: [
           {
             index: true,
             element: <PersonalPlaceholder />,
+            errorElement: <RouteErrorFallback />,
           },
           {
             path: ':chatId',
             element: <PersonalChatView />,
+            errorElement: <RouteErrorFallback />,
           },
         ],
       },
@@ -102,9 +109,11 @@ export const router = createBrowserRouter([
   {
     path: '/w/:workspaceId',
     element: <AuthGuard />,
+    errorElement: <RouteErrorFallback />,
     children: [
       {
         element: <AppLayout />,
+        errorElement: <RouteErrorFallback />,
         children: [
           {
             index: true,
