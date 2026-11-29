@@ -10,10 +10,11 @@ class MainShell extends StatelessWidget {
   int _calculateSelectedIndex(BuildContext context) {
     final location = GoRouterState.of(context).matchedLocation;
     if (location.startsWith('/home')) return 0;
-    if (location.startsWith('/channels')) return 1;
-    if (location.startsWith('/messages')) return 2;
-    if (location.startsWith('/calls')) return 3;
-    if (location.startsWith('/settings') || location.startsWith('/profile')) return 4;
+    if (location.startsWith('/personal')) return 1;
+    if (location.startsWith('/channels')) return 2;
+    if (location.startsWith('/messages')) return 3;
+    if (location.startsWith('/calls')) return 4;
+    if (location.startsWith('/settings') || location.startsWith('/profile')) return 5;
     return 0;
   }
 
@@ -23,15 +24,18 @@ class MainShell extends StatelessWidget {
         context.go('/home');
         break;
       case 1:
-        context.go('/channels');
+        context.go('/personal');
         break;
       case 2:
-        context.go('/messages');
+        context.go('/channels');
         break;
       case 3:
-        context.go('/calls');
+        context.go('/messages');
         break;
       case 4:
+        context.go('/calls');
+        break;
+      case 5:
         context.go('/settings');
         break;
     }
@@ -56,14 +60,19 @@ class MainShell extends StatelessWidget {
             label: 'Home',
           ),
           BottomNavigationBarItem(
+            icon: Icon(Icons.chat_outlined),
+            activeIcon: Icon(Icons.chat_rounded),
+            label: 'Personal',
+          ),
+          BottomNavigationBarItem(
             icon: Icon(Icons.tag_rounded),
             activeIcon: Icon(Icons.tag_rounded),
             label: 'Channels',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.chat_bubble_outline_rounded),
-            activeIcon: Icon(Icons.chat_bubble_rounded),
-            label: 'Messages',
+            icon: Icon(Icons.forum_outlined),
+            activeIcon: Icon(Icons.forum_rounded),
+            label: 'DMs',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.phone_outlined),

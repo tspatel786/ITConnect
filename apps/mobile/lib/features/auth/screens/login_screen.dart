@@ -174,6 +174,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         onPressed: _isLoading ? null : _handleSignIn,
                         child: const Text('Sign In'),
                       ),
+                      const SizedBox(height: 12),
+
+                      OutlinedButton.icon(
+                        onPressed: _isLoading ? null : () => context.push('/phone-login'),
+                        icon: const Icon(Icons.phone_android_rounded, size: 18),
+                        label: const Text('Sign in with Mobile Number & OTP'),
+                      ),
                       const SizedBox(height: 24),
 
                       // Register link

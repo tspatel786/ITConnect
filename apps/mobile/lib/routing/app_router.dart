@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../features/auth/screens/forgot_password_screen.dart';
 import '../features/auth/screens/login_screen.dart';
+import '../features/auth/screens/phone_login_screen.dart';
 import '../features/auth/screens/register_screen.dart';
 import '../features/calls/screens/calls_screen.dart';
 import '../features/channels/screens/channel_screen.dart';
@@ -11,6 +12,11 @@ import '../features/home/screens/home_screen.dart';
 import '../features/home/screens/main_shell.dart';
 import '../features/messages/screens/conversations_list_screen.dart';
 import '../features/messages/screens/message_screen.dart';
+import '../features/notifications/screens/notifications_screen.dart';
+import '../features/onboarding/screens/mode_select_screen.dart';
+import '../features/personal/screens/personal_chat_screen.dart';
+import '../features/personal/screens/personal_chats_screen.dart';
+import '../features/search/screens/search_screen.dart';
 import '../features/settings/screens/profile_screen.dart';
 import '../features/settings/screens/settings_screen.dart';
 
@@ -21,6 +27,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final session = Supabase.instance.client.auth.currentSession;
       final isAuth = session != null;
       final isAuthRoute = state.matchedLocation == '/login' ||
+          state.matchedLocation == '/phone-login' ||
           state.matchedLocation == '/register' ||
           state.matchedLocation == '/forgot-password';
 
@@ -34,6 +41,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, __) => const LoginScreen(),
       ),
       GoRoute(
+        path: '/phone-login',
+        builder: (_, __) => const PhoneLoginScreen(),
+      ),
+      GoRoute(
         path: '/register',
         builder: (_, __) => const RegisterScreen(),
       ),
@@ -41,12 +52,36 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/forgot-password',
         builder: (_, __) => const ForgotPasswordScreen(),
       ),
+      GoRoute(
+        path: '/onboarding',
+        builder: (_, __) => const ModeSelectScreen(),
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (_, __) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/search',
+        builder: (_, __) => const SearchScreen(),
+      ),
       ShellRoute(
         builder: (_, __, child) => MainShell(child: child),
         routes: [
           GoRoute(
             path: '/home',
             builder: (_, __) => const HomeScreen(),
+          ),
+          GoRoute(
+            path: '/personal',
+            builder: (_, __) => const PersonalChatsScreen(),
+            routes: [
+              GoRoute(
+                path: ':chatId',
+                builder: (_, state) => PersonalChatScreen(
+                  chatId: state.pathParameters['chatId']!,
+                ),
+              ),
+            ],
           ),
           GoRoute(
             path: '/channels',

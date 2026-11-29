@@ -23,6 +23,7 @@ import {
   Shield,
   Video,
   LayoutDashboard,
+  MessageCircle,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
@@ -489,6 +490,13 @@ export function AppLayout() {
             >
               <LayoutDashboard className="h-4 w-4 shrink-0 opacity-70" />
               <span>Home</span>
+            </Link>
+            <Link
+              to="/personal"
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors"
+            >
+              <MessageCircle className="h-4 w-4 shrink-0 opacity-70 text-emerald-500" />
+              <span>Personal Chats</span>
             </Link>
             <Link
               to={`/w/${workspaceId || 'default'}/meetings`}

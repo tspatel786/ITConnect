@@ -6,7 +6,11 @@ import { AdminLayout } from '@/layouts/admin-layout';
 import { AuthGuard } from '@/routes/auth-guard';
 
 import { LoginPage } from '@/pages/auth/login';
+import { PhoneLoginPage } from '@/pages/auth/phone-login';
 import { RegisterPage } from '@/pages/auth/register';
+import { ModeSelectPage } from '@/pages/onboarding/mode-select';
+import { PersonalShell } from '@/pages/personal/personal-shell';
+import { PersonalChatView } from '@/pages/personal/personal-chat-view';
 import { VerifyEmailPage } from '@/pages/auth/verify-email';
 import { ForgotPasswordPage } from '@/pages/auth/forgot-password';
 import { ResetPasswordPage } from '@/pages/auth/reset-password';
@@ -37,6 +41,10 @@ export const router = createBrowserRouter([
         element: <LoginPage />,
       },
       {
+        path: '/phone-login',
+        element: <PhoneLoginPage />,
+      },
+      {
         path: '/register',
         element: <RegisterPage />,
       },
@@ -61,6 +69,31 @@ export const router = createBrowserRouter([
   {
     path: '/accept-invite',
     element: <AcceptInvitePage />,
+  },
+  {
+    path: '/onboarding',
+    element: <AuthGuard />,
+    children: [
+      {
+        index: true,
+        element: <ModeSelectPage />,
+      },
+    ],
+  },
+  {
+    path: '/personal',
+    element: <AuthGuard />,
+    children: [
+      {
+        element: <PersonalShell />,
+        children: [
+          {
+            path: ':chatId',
+            element: <PersonalChatView />,
+          },
+        ],
+      },
+    ],
   },
   {
     path: '/w/:workspaceId',

@@ -114,7 +114,7 @@ serve(async (req: Request) => {
       });
     }
 
-    const invitationLink = `${appUrl}/accept-invitation?token=${invitation.token}`;
+    const invitationLink = `${appUrl}/invite/${invitation.token}`;
 
     // Send invitation email if Resend API key is configured
     let emailSent = false;
