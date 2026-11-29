@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Phone, ArrowRight, Loader2, ShieldCheck, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { COUNTRY_CODES, formatE164, phoneAuthService } from '@/services/phone-auth.service';
@@ -19,6 +19,8 @@ const MAX_ATTEMPTS = 5;
 
 export function PhoneLoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTarget = (location.state as { from?: { pathname?: string } })?.from?.pathname;
 
   const [countryCode, setCountryCode] = useState('+91');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -68,7 +70,7 @@ export function PhoneLoginPage() {
     try {
       await phoneAuthService.verifyOtp(e164Phone, otp);
       toast.success('Signed in successfully!');
-      navigate('/onboarding');
+      navigate(redirectTarget || '/onboarding');
     } catch (err) {
       const nextAttempts = attempts + 1;
       setAttempts(nextAttempts);

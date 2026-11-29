@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Loader2, Mail, KeyRound, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { authService } from '@/services/auth.service';
@@ -28,6 +28,8 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTarget = (location.state as { from?: { pathname?: string } })?.from?.pathname || '/w/default';
   const [loginMode, setLoginMode] = useState<'password' | 'email-otp'>('password');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -59,7 +61,7 @@ export function LoginPage() {
         password: values.password,
       });
       toast.success('Signed in successfully');
-      navigate('/w/default');
+      navigate(redirectTarget);
     } catch (error: unknown) {
       const err = error as Error;
       if (err?.message?.toLowerCase().includes('email not confirmed')) {
@@ -119,7 +121,7 @@ export function LoginPage() {
       });
       if (error) throw error;
       toast.success('Signed in successfully!');
-      navigate('/w/default');
+      navigate(redirectTarget);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Invalid or expired OTP code.');
     } finally {

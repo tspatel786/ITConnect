@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { usePresenceHeartbeat } from '@/hooks/use-presence';
 import { authService } from '@/services/auth.service';
 import { personalChatService } from '@/services/personal-chat.service';
@@ -38,6 +39,29 @@ export function PersonalShell() {
   const [search, setSearch] = useState('');
 
   const queryClient = useQueryClient();
+
+  const handleSwitchToCompany = async () => {
+    if (workspaces && workspaces[0]) {
+      navigate(`/w/${workspaces[0].id}`);
+      return;
+    }
+    try {
+      if (user?.id) {
+        const { fetchOrganizations, fetchWorkspaces } = useWorkspaceStore.getState();
+        const orgs = await fetchOrganizations(user.id);
+        if (orgs.length > 0) {
+          const ws = await fetchWorkspaces(orgs[0].id);
+          if (ws.length > 0) {
+            navigate(`/w/${ws[0].id}`);
+            return;
+          }
+        }
+      }
+    } catch {
+      // fallback
+    }
+    navigate('/onboarding');
+  };
 
   // Prompt username if user hasn't set one yet
   useEffect(() => {
@@ -146,9 +170,7 @@ export function PersonalShell() {
               size="icon"
               className="h-8 w-8"
               title="Company Workspaces"
-              onClick={() =>
-                navigate(workspaces[0] ? `/w/${workspaces[0].id}` : '/onboarding')
-              }
+              onClick={() => void handleSwitchToCompany()}
             >
               <Building2 className="h-4 w-4" />
             </Button>
@@ -237,7 +259,7 @@ export function PersonalShell() {
             variant="ghost"
             size="sm"
             className="text-xs gap-1.5"
-            onClick={() => navigate(workspaces[0] ? `/w/${workspaces[0].id}` : '/onboarding')}
+            onClick={() => void handleSwitchToCompany()}
           >
             <Building2 className="h-3.5 w-3.5" />
             Switch to Company

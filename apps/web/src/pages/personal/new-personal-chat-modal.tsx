@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { Search, MessageCirclePlus, Loader2, Phone, AtSign, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
@@ -29,6 +30,7 @@ export function NewPersonalChatModal({
 }: NewPersonalChatModalProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [startingId, setStartingId] = useState<string | null>(null);
@@ -45,10 +47,7 @@ export function NewPersonalChatModal({
 
   const handleSearch = async (val: string) => {
     setQuery(val);
-    if (!user || val.trim().length < 2) {
-      setResults([]);
-      return;
-    }
+    if (!user) return;
     setSearching(true);
     try {
       const found = await personalChatService.findUserByPhoneOrUsername(val, user.id);
@@ -60,10 +59,19 @@ export function NewPersonalChatModal({
     }
   };
 
+  // Pre-load available users as soon as modal opens
+  useEffect(() => {
+    if (open && user?.id) {
+      void handleSearch('');
+    }
+  }, [open, user?.id]);
+
   const handleStart = async (otherUserId: string) => {
     setStartingId(otherUserId);
     try {
       const chatId = await personalChatService.startPersonalChat(otherUserId);
+      await queryClient.invalidateQueries({ queryKey: ['personal-chats'] });
+      await queryClient.invalidateQueries({ queryKey: ['personal-chat-details', chatId] });
       onOpenChange(false);
       setQuery('');
       setResults([]);
@@ -111,9 +119,9 @@ export function NewPersonalChatModal({
           ) : results.length === 0 ? (
             <div className="text-center py-12 px-4 space-y-1">
               <p className="text-xs text-muted-foreground">
-                {query.trim().length < 2
-                  ? 'Type at least 2 characters to search by @username or name.'
-                  : 'No users found matching that username or name.'}
+                {query.trim().length === 0
+                  ? 'No users found on this platform yet.'
+                  : `No users found matching "${query}".`}
               </p>
             </div>
           ) : (

@@ -68,7 +68,10 @@ export const personalChatService = {
       .select('chat_id, last_read_at, is_muted, is_pinned, is_archived, personal_chats(*)')
       .eq('user_id', userId);
 
-    if (error) throw error;
+    if (error) {
+      console.warn('Error fetching personal_chat_members fallback:', error);
+      return [];
+    }
     const rows = (myRows || []) as Array<{
       chat_id: string;
       last_read_at: string | null;
@@ -164,7 +167,24 @@ export const personalChatService = {
 
   async findUserByPhoneOrUsername(query: string, excludeUserId: string) {
     const clean = query.trim();
-    if (!clean) return [];
+    if (!clean) {
+      // Return top available users so the user does not face an empty search view
+      const { data } = await supabase
+        .from('profiles')
+        .select('id, full_name, avatar_url, phone, username, about')
+        .neq('id', excludeUserId)
+        .order('full_name', { ascending: true })
+        .limit(15);
+
+      return (data || []) as Array<{
+        id: string;
+        full_name: string;
+        avatar_url: string | null;
+        phone: string | null;
+        username?: string | null;
+        about?: string | null;
+      }>;
+    }
 
     const usernameClean = clean.replace(/^@/, '').toLowerCase();
     const digits = clean.replace(/\D/g, '');
@@ -192,7 +212,70 @@ export const personalChatService = {
     }>;
   },
 
+  async getChatDetails(chatId: string, userId: string): Promise<PersonalChatSummary | null> {
+    try {
+      const db = supabase as unknown as {
+        from: (t: string) => {
+          select: (c?: string) => {
+            eq: (c: string, v: string) => {
+              maybeSingle: () => Promise<{ data: any; error: any }>;
+              neq?: (c: string, v: string) => {
+                limit: (n: number) => Promise<{ data: any; error: any }>;
+              };
+            };
+          };
+        };
+      };
+
+      const { data: chat, error } = await db
+        .from('personal_chats')
+        .select('*')
+        .eq('id', chatId)
+        .maybeSingle();
+
+      if (error || !chat) return null;
+
+      let otherUser: PersonalChatSummary['other_user'] = null;
+      if (!chat.is_group) {
+        const { data: memberRows } = await db
+          .from('personal_chat_members')
+          .select('profiles(id, full_name, avatar_url, phone, username, about, last_seen_at)')
+          .eq('chat_id', chatId)
+          .neq!('user_id', userId)
+          .limit(1);
+
+        const first = (memberRows?.[0] as unknown as { profiles?: PersonalChatSummary['other_user'] } | undefined)?.profiles;
+        if (first) otherUser = first;
+      }
+
+      const { data: myMembership } = await db
+        .from('personal_chat_members')
+        .select('last_read_at, is_muted, is_pinned, is_archived')
+        .eq('chat_id', chatId)
+        .maybeSingle();
+
+      return {
+        id: chat.id,
+        is_group: Boolean(chat.is_group),
+        name: chat.name ?? null,
+        avatar_url: chat.avatar_url ?? null,
+        updated_at: chat.updated_at,
+        is_muted: Boolean(myMembership?.is_muted),
+        is_pinned: Boolean(myMembership?.is_pinned),
+        is_archived: Boolean(myMembership?.is_archived),
+        last_read_at: myMembership?.last_read_at ?? null,
+        unread_count: 0,
+        other_user: otherUser,
+        last_message: null,
+      };
+    } catch (err) {
+      console.error('Failed to get personal chat details:', err);
+      return null;
+    }
+  },
+
   async startPersonalChat(otherUserId: string): Promise<string> {
+    // 1. Try modern personal_start_direct RPC
     try {
       const { data, error } = await (supabase as unknown as {
         rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
@@ -200,15 +283,64 @@ export const personalChatService = {
 
       if (!error && data) return data;
     } catch {
-      // Fallback to legacy function name
+      // Fallback
     }
 
-    const { data, error } = await (supabase as unknown as {
-      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
-    }).rpc('start_personal_chat', { p_other_user_id: otherUserId });
+    // 2. Try legacy start_personal_chat RPC
+    try {
+      const { data, error } = await (supabase as unknown as {
+        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: string; error: unknown }>;
+      }).rpc('start_personal_chat', { p_other_user_id: otherUserId });
 
-    if (error) throw error;
-    return data;
+      if (!error && data) return data;
+    } catch {
+      // Fallback
+    }
+
+    // 3. Resilient client-side fallback (direct table inserts)
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Authentication required');
+
+    // Check existing 1:1 chat between user.id and otherUserId
+    const { data: myMemberships } = await supabase
+      .from('personal_chat_members')
+      .select('chat_id')
+      .eq('user_id', user.id);
+
+    const myChatIds = (myMemberships || []).map((m: { chat_id: string }) => m.chat_id);
+    if (myChatIds.length > 0) {
+      const { data: existingOther } = await supabase
+        .from('personal_chat_members')
+        .select('chat_id, personal_chats!inner(is_group)')
+        .eq('user_id', otherUserId)
+        .in('chat_id', myChatIds)
+        .eq('personal_chats.is_group', false)
+        .limit(1);
+
+      if (existingOther && existingOther.length > 0) {
+        return existingOther[0].chat_id;
+      }
+    }
+
+    // Create new personal chat
+    const { data: newChat, error: chatErr } = await supabase
+      .from('personal_chats')
+      .insert({ is_group: false, created_by: user.id })
+      .select('id')
+      .single();
+
+    if (chatErr || !newChat) throw chatErr || new Error('Failed to create personal chat');
+
+    // Add both members
+    const { error: memErr } = await supabase
+      .from('personal_chat_members')
+      .insert([
+        { chat_id: newChat.id, user_id: user.id, role: 'admin' },
+        { chat_id: newChat.id, user_id: otherUserId, role: 'member' },
+      ]);
+
+    if (memErr) throw memErr;
+    return newChat.id;
   },
 
   async createGroupChat(name: string, memberIds: string[], avatarUrl?: string): Promise<string> {

@@ -91,7 +91,13 @@ export function PersonalChatView() {
     queryFn: () => personalChatService.getMyPersonalChats(user!.id),
   });
 
-  const activeChat = chats.find((c) => c.id === chatId);
+  const { data: chatDetails } = useQuery({
+    queryKey: ['personal-chat-details', chatId],
+    enabled: !!chatId && !!user?.id,
+    queryFn: () => personalChatService.getChatDetails(chatId!, user!.id),
+  });
+
+  const activeChat = chatDetails || chats.find((c) => c.id === chatId);
   const title = activeChat?.is_group
     ? activeChat.name || 'Personal Group'
     : activeChat?.other_user?.full_name || 'Personal Chat';
