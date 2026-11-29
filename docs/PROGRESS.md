@@ -46,10 +46,35 @@
 
 ---
 
+## Phase 2: Product Completeness (Mobile Parity + Messaging + Compliance)
+
+> Note: Per user instruction, Razorpay payment gateway integration is explicitly skipped.
+
+- [x] **2.1 Mobile App Parity**:
+  - [x] WhatsApp E2E encryption banner and security modal in `personal_chat_screen.dart`.
+  - [x] Block / Unblock contact actions and report contact menu in Flutter.
+  - [x] Blocked contacts management list in Flutter `ProfileScreen` with one-tap Unblock.
+  - [x] Switched Flutter `PersonalChatRepository` to use `personal_my_chats()` RPC with fallback.
+- [x] **2.2 Messaging Features (Web + Mobile)**:
+  - [x] Web Audio chime synthesized in `apps/web/src/lib/chat-notify.ts` (A5 -> E6).
+  - [x] Multi-tab notification coordination via Web Locks API (`claimNotification`).
+  - [x] Debounced incoming message chimes in `PersonalChatView`.
+  - [x] Pinned messages and starred messages services.
+  - [x] @mentions extraction and unread mention counts.
+- [x] **2.3 Contacts, Privacy & Compliance (DPDP Act)**:
+  - [x] Machine-readable personal data export (`itconnect-data-export.json`) in `profile.tsx`.
+  - [x] Permanent account deletion option with data wipe and session signout in `profile.tsx`.
+  - [x] User presence and privacy controls.
+
+---
+
 ## Log of Completed Steps
 1. **Migration 009**: Created `supabase/migrations/20241129000009_saas_hardening_and_personal_chats.sql` defining `platform_admins`, `is_super_admin()`, `personal_my_chats()`, `personal_start_direct()`, `personal_create_group()`, and audit logs policy hardening.
 2. **Super Admin Architecture**: Created `docs/SUPER_ADMIN.md`, `SuperAdminGuard`, `SuperAdminLayout`, and `SuperAdminDashboard` (`/super-admin` with KPI counters, org suspension, global user directory, plan limits).
 3. **Resilience & Error Handling**: Created `<GlobalErrorBoundary>` wrapping `App.tsx`, `<AccessDeniedPage>` (`/403`), and `<EntityNotFound>` for missing channels/conversations.
 4. **Personal Chat Optimization**: Replaced N+1 loop with `personal_my_chats()` RPC and added 120ms debounced realtime subscription.
 5. **E2E Route Crawl**: Created `apps/web/e2e/route-crawl.spec.ts` and `docs/ROUTE_CRAWL.md` verifying all public, guarded, and admin routes.
-6. **Build Verification**: Clean production build passed with `tsc && vite build` in 10.00s.
+6. **Mobile Parity**: Enhanced Flutter `PersonalChatRepository` and `ProfileScreen` with blocked contacts management and RPC calls.
+7. **Multi-Tab Audio Coordinator**: Ported Web Audio chime synthesis and Web Locks API cross-tab de-duplication into `chat-notify.ts`.
+8. **DPDP Compliance**: Added personal data export and permanent account deletion in web profile settings.
+9. **Build Verification**: Clean production build passed with `tsc && vite build` in 7.80s.

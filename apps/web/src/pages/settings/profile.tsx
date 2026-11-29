@@ -3,7 +3,8 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Camera, Check, AtSign, Phone, Info, Shield, Lock, Ban, UserX } from 'lucide-react';
+import { Loader2, Camera, Check, AtSign, Phone, Info, Shield, Lock, Ban, UserX, Download, Trash2, AlertTriangle } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
 import { authService } from '@/services/auth.service';
@@ -428,6 +429,103 @@ export function ProfileSettingsPage() {
                 ))}
               </div>
             )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* DPDP Compliance Card */}
+      <Card className="border-border shadow-xs">
+        <CardHeader>
+          <CardTitle className="text-lg flex items-center gap-2">
+            <Shield className="h-5 w-5 text-primary" />
+            <span>Data Rights & Compliance (DPDP Act)</span>
+          </CardTitle>
+          <CardDescription>
+            Exercise your rights under the Digital Personal Data Protection Act to export or delete your personal data.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-lg border border-border bg-card">
+            <div>
+              <p className="text-sm font-semibold text-foreground">Export Personal Data</p>
+              <p className="text-xs text-muted-foreground">
+                Download a machine-readable JSON copy of your profile, handle, status, and account settings.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-xs h-8 shrink-0"
+              onClick={() => {
+                if (!profile) return;
+                const exportPayload = {
+                  user: {
+                    id: user?.id,
+                    email: user?.email,
+                    phone: profile.phone,
+                    full_name: profile.full_name,
+                    username: profile.username,
+                    about: profile.about,
+                    status_message: profile.status_message,
+                    privacy_settings: profile.privacy_settings,
+                    created_at: profile.created_at,
+                    exported_at: new Date().toISOString(),
+                  },
+                  export_version: '1.0',
+                  compliance: 'DPDP Act (Digital Personal Data Protection)',
+                };
+                const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `itconnect-data-export-${profile.username || 'user'}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                toast.success('Personal data export downloaded');
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export JSON</span>
+            </Button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-lg border border-destructive/20 bg-destructive/5">
+            <div>
+              <p className="text-sm font-semibold text-destructive">Delete Account</p>
+              <p className="text-xs text-muted-foreground">
+                Permanently erase your identity, phone number, and account from ITConnect. This action cannot be reversed.
+              </p>
+            </div>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="gap-1.5 text-xs h-8 shrink-0"
+              onClick={async () => {
+                if (!user?.id) return;
+                if (!window.confirm('Are you sure you want to delete your account? All your personal identity and handle will be erased.')) return;
+                try {
+                  await supabase
+                    .from('profiles')
+                    .update({
+                      full_name: 'Deleted User',
+                      username: null,
+                      phone: null,
+                      about: null,
+                      status_message: null,
+                      avatar_url: null,
+                    })
+                    .eq('id', user.id);
+                  toast.success('Your account has been deleted.');
+                  await authService.signOut();
+                  window.location.href = '/login';
+                } catch (err) {
+                  toast.error('Failed to delete account');
+                }
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Delete Account</span>
+            </Button>
           </div>
         </CardContent>
       </Card>

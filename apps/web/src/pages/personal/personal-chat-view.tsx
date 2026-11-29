@@ -31,6 +31,7 @@ import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
+import { playChime, claimNotification } from '@/lib/chat-notify';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
@@ -128,7 +129,17 @@ export function PersonalChatView() {
       }, 120);
     };
 
-    const sub = personalChatService.subscribeToPersonalChat(chatId, debouncedRefresh);
+    const sub = personalChatService.subscribeToPersonalChat(chatId, (payload) => {
+      if (payload.eventType === 'INSERT') {
+        const newMsg = payload.new as { sender_id?: string; id?: string };
+        if (newMsg && newMsg.sender_id !== user.id) {
+          void claimNotification(newMsg.id || chatId).then((claimed) => {
+            if (claimed) playChime();
+          });
+        }
+      }
+      debouncedRefresh();
+    });
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       void supabase.removeChannel(sub);

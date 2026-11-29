@@ -365,7 +365,10 @@ export const personalChatService = {
     if (error) throw error;
   },
 
-  subscribeToPersonalChat(chatId: string, callback: () => void) {
+  subscribeToPersonalChat(
+    chatId: string,
+    callback: (payload: { eventType: string; new: Record<string, unknown> }) => void
+  ) {
     return supabase
       .channel(`personal-chat-${chatId}-${crypto.randomUUID().slice(0, 8)}`)
       .on(
@@ -376,7 +379,7 @@ export const personalChatService = {
           table: 'messages',
           filter: `personal_chat_id=eq.${chatId}`,
         },
-        callback
+        (payload) => callback(payload as unknown as { eventType: string; new: Record<string, unknown> })
       )
       .subscribe();
   },

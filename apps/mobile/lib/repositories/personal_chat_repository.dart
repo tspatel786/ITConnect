@@ -8,6 +8,13 @@ class PersonalChatRepository {
       : _client = client ?? Supabase.instance.client;
 
   Future<List<Map<String, dynamic>>> getMyPersonalChats(String userId) async {
+    try {
+      final res = await _client.rpc('personal_my_chats', params: {'p_user_id': userId});
+      if (res != null) {
+        return List<Map<String, dynamic>>.from(res as List);
+      }
+    } catch (_) {}
+
     final rows = await _client
         .from('personal_chat_members')
         .select('chat_id, last_read_at, is_muted, is_pinned, personal_chats(*)')
@@ -28,9 +35,33 @@ class PersonalChatRepository {
   }
 
   Future<String> startPersonalChat(String otherUserId) async {
+    try {
+      final result = await _client.rpc(
+        'personal_start_direct',
+        params: {'p_other_user_id': otherUserId},
+      );
+      if (result != null) return result as String;
+    } catch (_) {}
+
     final result = await _client.rpc(
       'start_personal_chat',
       params: {'p_other_user_id': otherUserId},
+    );
+    return result as String;
+  }
+
+  Future<String> createGroupChat({
+    required String name,
+    required List<String> memberIds,
+    String? avatarUrl,
+  }) async {
+    final result = await _client.rpc(
+      'personal_create_group',
+      params: {
+        'p_name': name,
+        'p_member_ids': memberIds,
+        'p_avatar_url': avatarUrl,
+      },
     );
     return result as String;
   }
@@ -101,6 +132,23 @@ class PersonalChatRepository {
     final iBlocked = list.any((r) => r['blocker_id'] == userId && r['blocked_id'] == otherUserId);
     final theyBlocked = list.any((r) => r['blocker_id'] == otherUserId && r['blocked_id'] == userId);
     return {'iBlocked': iBlocked, 'theyBlocked': theyBlocked};
+  }
+
+  Future<List<Map<String, dynamic>>> getBlockedUsers(String userId) async {
+    final rows = await _client
+        .from('blocks')
+        .select('id, blocked_id, created_at')
+        .eq('blocker_id', userId);
+    if (rows.isEmpty) return [];
+
+    final blockedIds = rows.map((r) => r['blocked_id'] as String).toList();
+    final profiles = await _client
+        .from('profiles')
+        .select('id, full_name, username, avatar_url, phone')
+        .inFilter('id', blockedIds);
+
+    return List<Map<String, dynamic>>.from(profiles);
+  }
   }
 
   Future<void> reportUser({

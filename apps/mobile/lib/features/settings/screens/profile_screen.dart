@@ -8,6 +8,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../widgets/custom_text_field.dart';
 import '../../../widgets/loading_overlay.dart';
 import '../../../widgets/user_avatar.dart';
+import '../../../repositories/personal_chat_repository.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -23,9 +24,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _aboutController = TextEditingController();
   final _statusMessageController = TextEditingController();
   final _phoneController = TextEditingController();
+  final _chatRepo = PersonalChatRepository();
+  List<Map<String, dynamic>> _blockedUsers = [];
+  bool _loadingBlocked = false;
   String _presenceStatus = 'online';
   bool _isLoading = false;
   bool _initialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBlockedUsers();
+  }
+
+  Future<void> _loadBlockedUsers() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    setState(() => _loadingBlocked = true);
+    try {
+      final list = await _chatRepo.getBlockedUsers(user.id);
+      if (mounted) setState(() => _blockedUsers = list);
+    } catch (_) {}
+    if (mounted) setState(() => _loadingBlocked = false);
+  }
+
+  Future<void> _unblockUser(String blockedId, String name) async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    try {
+      await _chatRepo.unblockUser(user.id, blockedId);
+      if (mounted) {
+        context.showSnackBar('$name has been unblocked');
+        _loadBlockedUsers();
+      }
+    } catch (e) {
+      if (mounted) context.showSnackBar('Failed to unblock: $e', isError: true);
+    }
+  }
 
   @override
   void dispose() {
@@ -273,6 +308,86 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   onPressed: _isLoading ? null : _handleSave,
                   child: const Text('Save Changes'),
                 ),
+                const SizedBox(height: 36),
+
+                // Blocked Contacts Section (WhatsApp Parity)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardColor,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.withOpacity(0.2)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.block_rounded, size: 20, color: Colors.red),
+                          const SizedBox(width: 8),
+                          const Text(
+                            'Blocked Contacts',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
+                          const Spacer(),
+                          if (_blockedUsers.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.red.withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '${_blockedUsers.length}',
+                                style: const TextStyle(fontSize: 12, color: Colors.red, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Blocked contacts cannot send you messages or view your presence.',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_loadingBlocked)
+                        const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)))
+                      else if (_blockedUsers.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8.0),
+                          child: Text('No blocked contacts.', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _blockedUsers.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (ctx, i) {
+                            final b = _blockedUsers[i];
+                            final name = b['full_name'] as String? ?? 'Contact';
+                            final handle = b['username'] as String?;
+                            final blockedId = b['id'] as String;
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                radius: 18,
+                                child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'U'),
+                              ),
+                              title: Text(name, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                              subtitle: handle != null ? Text('@$handle', style: const TextStyle(fontSize: 12, color: Color(0xFF059669))) : null,
+                              trailing: TextButton(
+                                onPressed: () => _unblockUser(blockedId, name),
+                                child: const Text('Unblock', style: TextStyle(color: Colors.red, fontSize: 13)),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
               ],
             ),
           ),
