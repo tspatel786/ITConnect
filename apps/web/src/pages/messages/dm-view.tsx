@@ -399,6 +399,18 @@ export function DmView() {
     }
   };
 
+  useEffect(() => {
+    const handleGlobalEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (threadParent) setThreadParent(null);
+        if (membersOpen) setMembersOpen(false);
+        if (editingMsg) setEditingMsg(null);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalEsc);
+    return () => window.removeEventListener('keydown', handleGlobalEsc);
+  }, [threadParent, membersOpen, editingMsg]);
+
   const handleReact = async (messageId: string, emoji: string, hasReacted?: boolean) => {
     if (!user?.id) return;
     try {

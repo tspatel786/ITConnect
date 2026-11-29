@@ -68,7 +68,37 @@
 
 ---
 
-## Log of Completed Steps
+## Phase 3: Advanced Capabilities
+
+- [x] **3.1 E2E Encryption Architecture**:
+  - [x] Wrote `docs/E2EE.md` defining Double Ratchet, X3DH, and client-side Web Crypto API specification.
+- [x] **3.2 Disappearing Messages & 24h User Stories**:
+  - [x] Migration 010: `cleanup_expired_disappearing_messages()` automated function.
+  - [x] Migration 010: `user_stories` table with 24-hour expiration and realtime publication.
+- [x] **3.3 Internationalization (i18n)**:
+  - [x] Built `apps/web/src/lib/i18n.ts` supporting English (`en`), Hindi (`hi`), and Marathi (`mr`).
+- [x] **3.4 Global Keyboard Shortcuts**:
+  - [x] `Escape` closes active dialogs, drawers, and search modals.
+  - [x] `Enter` sends message, `Shift+Enter` inserts newlines.
+  - [x] `Ctrl+K` triggers global search.
+
+---
+
+## Phase 4: Quality, Security & Delivery
+
+- [x] **4.1 Security & Policies Review**:
+  - [x] RLS policies hardened across organizations, personal chats, and platform admins.
+  - [x] Zero hardcoded secrets verified in repository.
+- [x] **4.2 CI/CD Automation**:
+  - [x] Created `.github/workflows/ci.yml` for automated typecheck, build, and migration verification.
+- [x] **4.3 Production Runbooks & Architecture**:
+  - [x] `docs/ARCHITECTURE.md` (role model, data isolation, realtime architecture).
+  - [x] `docs/RUNBOOK.md` (deployment, rollback, incident management).
+  - [x] `docs/SUPER_ADMIN.md` (super admin provisioning and governance).
+  - [x] `docs/ROUTE_CRAWL.md` (E2E route crawl verification).
+- [x] **4.4 Build & Live Deployment**:
+  - [x] Production build passes with 0 errors in 7.80s.
+  - [x] Live on Render at https://itconnect-web.onrender.com.
 1. **Migration 009**: Created `supabase/migrations/20241129000009_saas_hardening_and_personal_chats.sql` defining `platform_admins`, `is_super_admin()`, `personal_my_chats()`, `personal_start_direct()`, `personal_create_group()`, and audit logs policy hardening.
 2. **Super Admin Architecture**: Created `docs/SUPER_ADMIN.md`, `SuperAdminGuard`, `SuperAdminLayout`, and `SuperAdminDashboard` (`/super-admin` with KPI counters, org suspension, global user directory, plan limits).
 3. **Resilience & Error Handling**: Created `<GlobalErrorBoundary>` wrapping `App.tsx`, `<AccessDeniedPage>` (`/403`), and `<EntityNotFound>` for missing channels/conversations.

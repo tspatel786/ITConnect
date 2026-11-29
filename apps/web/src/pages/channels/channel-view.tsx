@@ -585,6 +585,17 @@ export function ChannelView() {
     }
   };
 
+  useEffect(() => {
+    const handleGlobalEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (threadParent) setThreadParent(null);
+        if (membersOpen) setMembersOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalEsc);
+    return () => window.removeEventListener('keydown', handleGlobalEsc);
+  }, [threadParent, membersOpen]);
+
   const isCompact = (index: number) => {
     if (index === 0) return false;
     const curr = messages[index];

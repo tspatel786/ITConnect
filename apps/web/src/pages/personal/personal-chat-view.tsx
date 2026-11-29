@@ -115,6 +115,19 @@ export function PersonalChatView() {
     queryFn: () => personalChatService.getMessages(chatId!),
   });
 
+  // Global Keyboard Shortcut: Escape closes active drawers/dialogs
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (threadParent) setThreadParent(null);
+        if (showSecurityDialog) setShowSecurityDialog(false);
+        if (showReportDialog) setShowReportDialog(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [threadParent, showSecurityDialog, showReportDialog]);
+
   useEffect(() => {
     if (!chatId || !user?.id) return;
     void personalChatService.markRead(chatId, user.id);
