@@ -4,6 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Phone,
+  Video,
+  Mic,
+  MicOff,
   Paperclip,
   Send,
   Pencil,
@@ -30,11 +33,16 @@ import type { ConversationMemberWithProfile, MessageWithSender } from '@/service
 import { channelService } from '@/services/channel.service';
 import { attachmentService } from '@/services/attachment.service';
 import { meetingService, type MeetingRoomJoinInfo } from '@/services/meeting.service';
+import { callSignalingService } from '@/services/call-signaling.service';
 import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
 import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
+import { WhatsAppCallModal } from '@/components/chat/whatsapp-call-modal';
+import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
+import { WhatsAppAudioPlayer } from '@/components/chat/whatsapp-audio-player';
+import { MediaLightbox } from '@/components/chat/media-lightbox';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
@@ -163,7 +171,19 @@ function MessageRow({
             <span className="text-[10px] text-muted-foreground ml-1">(edited)</span>
           )}
         </p>
-        <AttachmentList attachments={attachments} />
+
+        {/* Audio / Voice Note Player */}
+        {attachments && attachments.some((a) => a.file_type?.startsWith('audio/') || a.file_name?.endsWith('.webm') || a.file_name?.endsWith('.mp3')) && (
+          <div className="my-1.5 max-w-sm">
+            {attachments
+              .filter((a) => a.file_type?.startsWith('audio/') || a.file_name?.endsWith('.webm') || a.file_name?.endsWith('.mp3'))
+              .map((a) => (
+                <WhatsAppAudioPlayer key={a.id} src={a.file_url} fileName={a.file_name} isMe={isMe} />
+              ))}
+          </div>
+        )}
+
+        <AttachmentList attachments={attachments?.filter((a) => !a.file_type?.startsWith('audio/') && !a.file_name?.endsWith('.webm') && !a.file_name?.endsWith('.mp3'))} />
         <ReactionBar
           reactions={reactions}
           currentUserId={currentUserId}
@@ -246,6 +266,29 @@ export function DmView() {
   const [threadParent, setThreadParent] = useState<ThreadParentMessage | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<Meeting | null>(null);
   const [joinInfo, setJoinInfo] = useState<MeetingRoomJoinInfo | null>(null);
+
+  // WebRTC Audio/Video Calls
+  const [activeCallType, setActiveCallType] = useState<'audio' | 'video' | null>(null);
+  const [activeCallId, setActiveCallId] = useState<string | null>(null);
+
+  // WhatsApp Delete Modal
+  const [deleteTargetMsg, setDeleteTargetMsg] = useState<MessageWithSender | null>(null);
+  const [deletedForMeIds, setDeletedForMeIds] = useState<Set<string>>(() => {
+    try {
+      const stored = localStorage.getItem(`itconnect_dm_deleted_for_me_${user?.id || 'guest'}`);
+      return stored ? new Set(JSON.parse(stored)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  // Voice Note Recording
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -357,21 +400,28 @@ export function DmView() {
     setNearBottom(distFromBottom < 100);
   }, []);
 
-  const handleSend = async () => {
-    const content = composerText.trim();
-    if ((!content && pendingFiles.length === 0) || !user?.id || !conversationId) return;
+  const handleSend = async (
+    overrideContent?: string,
+    overrideType?: 'text' | 'image' | 'file' | 'system' | 'audio' | 'video',
+    overrideFiles?: File[]
+  ) => {
+    const content = (overrideContent !== undefined ? overrideContent : composerText).trim();
+    const filesToSend = overrideFiles !== undefined ? overrideFiles : [...pendingFiles];
+    if ((!content && filesToSend.length === 0) || !user?.id || !conversationId) return;
     setSending(true);
-    const filesToSend = [...pendingFiles];
     try {
-      setComposerText('');
-      setPendingFiles([]);
+      if (overrideContent === undefined) setComposerText('');
+      if (overrideFiles === undefined) setPendingFiles([]);
       const text = content || 'Shared an attachment';
-      const type =
+      const type = overrideType || (
         filesToSend.length > 0
           ? filesToSend[0].type.startsWith('image/')
             ? 'image'
+            : filesToSend[0].type.startsWith('audio/')
+            ? 'audio'
             : 'file'
-          : 'text';
+          : 'text'
+      );
       const msg = await dmService.sendDM(conversationId, user.id, text, type);
       if (text) {
         insertMentions(msg.id, text, { conversationId }).catch(console.error);
@@ -385,8 +435,8 @@ export function DmView() {
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send message');
-      setComposerText(content);
-      setPendingFiles(filesToSend);
+      if (overrideContent === undefined) setComposerText(content);
+      if (overrideFiles === undefined) setPendingFiles(filesToSend);
     } finally {
       setSending(false);
     }
@@ -441,31 +491,135 @@ export function DmView() {
     }
   };
 
-  const handleDelete = async (messageId: string) => {
+  const handleDeleteForEveryone = async (msg: MessageWithSender) => {
     try {
-      await dmService.deleteMessage(messageId);
+      await dmService.deleteMessage(msg.id);
+      toast.success('Message deleted for everyone');
+      void queryClient.invalidateQueries({ queryKey: ['dm-messages', conversationId] });
     } catch {
       toast.error('Failed to delete message');
     }
   };
 
-  const handleStartCall = async () => {
+  const handleDeleteForMe = (msg: MessageWithSender) => {
+    const updated = new Set(deletedForMeIds);
+    updated.add(msg.id);
+    setDeletedForMeIds(updated);
+    try {
+      localStorage.setItem(
+        `itconnect_dm_deleted_for_me_${user?.id || 'guest'}`,
+        JSON.stringify(Array.from(updated))
+      );
+    } catch {}
+    toast.success('Message deleted for you');
+  };
+
+  // Direct Peer-to-Peer Audio & Video Call with Ringing
+  const handleStartDirectCall = (type: 'audio' | 'video') => {
+    if (!user?.id || !otherMembers[0]?.user_id) {
+      toast.error('Recipient is not available for call');
+      return;
+    }
+    const newCallId = crypto.randomUUID();
+    setActiveCallId(newCallId);
+    setActiveCallType(type);
+
+    void callSignalingService.sendIncomingCall({
+      callId: newCallId,
+      callerId: user.id,
+      callerName: profile?.full_name || user.email?.split('@')[0] || 'User',
+      callerAvatar: profile?.avatar_url,
+      targetUserId: otherMembers[0].user_id,
+      callType: type,
+      chatId: conversationId,
+      timestamp: Date.now(),
+    });
+  };
+
+  // Group Huddle Call
+  const handleStartGroupCall = async () => {
     const wsId = workspaceId || conversation?.workspace_id;
     if (!wsId || !user) return;
     try {
       const mtg = await meetingService.createMeeting({
         workspaceId: wsId,
         hostId: user.id,
-        title: `Call with ${headerName}`,
+        title: `Huddle: ${headerName}`,
         type: 'video',
         instant: true,
       });
       const info = await meetingService.joinMeetingRoom(mtg.id, user.id);
       setJoinInfo(info);
       setActiveMeeting(mtg);
+
+      // Post group notification message
+      await dmService.sendDM(
+        conversationId!,
+        user.id,
+        `📹 Group Huddle started by ${profile?.full_name || 'Host'}. Join the call room now!`,
+        'text'
+      );
+      void queryClient.invalidateQueries({ queryKey: ['dm-messages', conversationId] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to start call');
     }
+  };
+
+  // Voice Note Recording
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.start();
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordIntervalRef.current = setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      toast.error('Microphone permission denied or not available.');
+    }
+  };
+
+  const stopAndSendRecording = () => {
+    if (!mediaRecorderRef.current) return;
+    if (recordIntervalRef.current) clearInterval(recordIntervalRef.current);
+
+    const recorder = mediaRecorderRef.current;
+    recorder.onstop = () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
+      const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+      const audioFile = new File([audioBlob], `voice-note-${Date.now()}.webm`, { type: 'audio/webm' });
+      void handleSend('🎤 Voice Note', 'audio', [audioFile]);
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      audioChunksRef.current = [];
+    };
+    recorder.stop();
+  };
+
+  const cancelRecording = () => {
+    if (recordIntervalRef.current) clearInterval(recordIntervalRef.current);
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+    setRecordingSeconds(0);
+    audioChunksRef.current = [];
   };
 
   if (!conversationId) {
@@ -530,15 +684,38 @@ export function DmView() {
         </div>
 
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={() => void handleStartCall()}
-          >
-            <Phone className="h-4 w-4" />
-            <span className="hidden sm:inline">Start a call</span>
-          </Button>
+          {!isGroup ? (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                title="Audio Call"
+                onClick={() => handleStartDirectCall('audio')}
+              >
+                <Phone className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                title="Video Call"
+                onClick={() => handleStartDirectCall('video')}
+              >
+                <Video className="h-4 w-4" />
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1.5 text-xs text-emerald-600"
+              onClick={() => void handleStartGroupCall()}
+            >
+              <Video className="h-4 w-4" />
+              <span className="hidden sm:inline">Start Huddle</span>
+            </Button>
+          )}
           {isGroup && (
             <Button
               variant="ghost"
@@ -601,8 +778,8 @@ export function DmView() {
                   </Button>
                 </div>
               )}
-              {sortedMessages.map((msg, idx) => {
-                const prev = idx > 0 ? sortedMessages[idx - 1] : null;
+              {sortedMessages.filter((m) => !deletedForMeIds.has(m.id)).map((msg, idx, arr) => {
+                const prev = idx > 0 ? arr[idx - 1] : null;
                 const showDateSep =
                   !prev ||
                   new Date(msg.created_at).toDateString() !==
@@ -666,7 +843,7 @@ export function DmView() {
                         onReact={(id, emoji, mine) => void handleReact(id, emoji, mine)}
                         onReply={(m) => setThreadParent(m)}
                         onEdit={handleEdit}
-                        onDelete={(id) => void handleDelete(id)}
+                        onDelete={() => setDeleteTargetMsg(msg)}
                       />
                     )}
                   </React.Fragment>
@@ -683,66 +860,108 @@ export function DmView() {
         {typingText && (
           <p className="text-xs text-muted-foreground italic mb-1 px-1">{typingText}</p>
         )}
-        <div className="rounded-lg border border-input bg-background overflow-hidden">
-          <PendingAttachmentsBar
-            files={pendingFiles}
-            onRemove={(idx) => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-          />
-          <div className="flex items-end gap-2 px-3 py-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                const files = Array.from(e.target.files || []);
-                for (const f of files) {
-                  const err = attachmentService.validateFile(f);
-                  if (err) {
-                    toast.error(err);
-                    return;
-                  }
-                }
-                setPendingFiles((prev) => [...prev, ...files]);
-                e.target.value = '';
-              }}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={() => fileInputRef.current?.click()}
-              title="Attach file"
-            >
-              <Paperclip className="h-4 w-4" />
-            </Button>
-            <Textarea
-              placeholder={`Message ${isGroup ? conversation?.name || 'group' : headerName}`}
-              value={composerText}
-              onChange={(e) => {
-                setComposerText(e.target.value);
-                notifyTyping();
-              }}
-              onKeyDown={handleKeyDown}
-              className="flex-1 min-h-[36px] max-h-40 border-0 shadow-none resize-none text-sm focus-visible:ring-0 p-0 bg-transparent"
-              rows={1}
-            />
-            <EmojiPicker
-              triggerClassName="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-              align="end"
-              onSelect={(emoji) => setComposerText((t) => t + emoji)}
-            />
-            <Button
-              size="icon"
-              className="h-7 w-7 shrink-0"
-              disabled={(!composerText.trim() && pendingFiles.length === 0) || sending}
-              onClick={() => void handleSend()}
-            >
-              <Send className="h-3.5 w-3.5" />
-            </Button>
+
+        {isRecording ? (
+          <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-500/10 rounded-xl border border-rose-500/30">
+            <div className="flex items-center gap-2">
+              <span className="h-3 w-3 rounded-full bg-rose-600 animate-ping shrink-0" />
+              <span className="text-xs font-mono font-medium text-rose-600">
+                Recording {Math.floor(recordingSeconds / 60)}:{(recordingSeconds % 60).toString().padStart(2, '0')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-xs text-muted-foreground hover:text-destructive h-8"
+                onClick={cancelRecording}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 h-8 px-3"
+                onClick={stopAndSendRecording}
+              >
+                <Send className="h-3.5 w-3.5" />
+                Send Voice Note
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-lg border border-input bg-background overflow-hidden">
+            <PendingAttachmentsBar
+              files={pendingFiles}
+              onRemove={(idx) => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+            />
+            <div className="flex items-end gap-2 px-3 py-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || []);
+                  for (const f of files) {
+                    const err = attachmentService.validateFile(f);
+                    if (err) {
+                      toast.error(err);
+                      return;
+                    }
+                  }
+                  setPendingFiles((prev) => [...prev, ...files]);
+                  e.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach file"
+              >
+                <Paperclip className="h-4 w-4" />
+              </Button>
+              <Textarea
+                placeholder={`Message ${isGroup ? conversation?.name || 'group' : headerName}`}
+                value={composerText}
+                onChange={(e) => {
+                  setComposerText(e.target.value);
+                  notifyTyping();
+                }}
+                onKeyDown={handleKeyDown}
+                className="flex-1 min-h-[36px] max-h-40 border-0 shadow-none resize-none text-sm focus-visible:ring-0 p-0 bg-transparent"
+                rows={1}
+              />
+              <EmojiPicker
+                triggerClassName="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                align="end"
+                onSelect={(emoji) => setComposerText((t) => t + emoji)}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0 text-muted-foreground hover:text-emerald-600"
+                onClick={() => void startRecording()}
+                title="Record voice note"
+              >
+                <Mic className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                className="h-7 w-7 shrink-0"
+                disabled={(!composerText.trim() && pendingFiles.length === 0) || sending}
+                onClick={() => void handleSend()}
+              >
+                <Send className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
         <p className="text-[10px] text-muted-foreground mt-1 pl-1">
           <kbd className="font-mono">Enter</kbd> to send, <kbd className="font-mono">Shift+Enter</kbd> for newline
         </p>
@@ -803,6 +1022,46 @@ export function DmView() {
         onClose={() => {
           setActiveMeeting(null);
           setJoinInfo(null);
+        }}
+      />
+
+      {/* 1-on-1 WebRTC WhatsApp Call Modal */}
+      <WhatsAppCallModal
+        open={!!activeCallType}
+        onClose={() => {
+          setActiveCallType(null);
+          setActiveCallId(null);
+        }}
+        callId={activeCallId || undefined}
+        isCaller={true}
+        type={activeCallType || 'audio'}
+        contactName={headerName}
+        contactAvatarUrl={otherMembers[0]?.profile?.avatar_url}
+        onCallEnded={async (durationSeconds, callType) => {
+          if (!conversationId || !user?.id) return;
+          const formatted = durationSeconds > 0
+            ? `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s`
+            : 'Missed';
+          const body = `${callType === 'video' ? '📹 Video Call' : '📞 Audio Call'} (${formatted})`;
+          try {
+            await dmService.sendDM(conversationId, user.id, body, 'text');
+            void queryClient.invalidateQueries({ queryKey: ['dm-messages', conversationId] });
+          } catch {
+            // non-blocking
+          }
+        }}
+      />
+
+      {/* WhatsApp Delete Modal */}
+      <WhatsAppDeleteModal
+        open={!!deleteTargetMsg}
+        onClose={() => setDeleteTargetMsg(null)}
+        isSender={deleteTargetMsg?.sender_id === user?.id}
+        onDeleteForEveryone={() => {
+          if (deleteTargetMsg) void handleDeleteForEveryone(deleteTargetMsg);
+        }}
+        onDeleteForMe={() => {
+          if (deleteTargetMsg) handleDeleteForMe(deleteTargetMsg);
         }}
       />
     </div>

@@ -42,6 +42,7 @@ import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread
 import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
 import { WhatsAppCallModal } from '@/components/chat/whatsapp-call-modal';
 import { WhatsAppContactInfoDrawer } from '@/components/chat/whatsapp-contact-info-drawer';
+import { callSignalingService } from '@/services/call-signaling.service';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import { playChime, claimNotification } from '@/lib/chat-notify';
@@ -143,9 +144,31 @@ export function PersonalChatView() {
 
   // WhatsApp Calls & Info Drawer & In-chat Search
   const [activeCall, setActiveCall] = useState<'audio' | 'video' | null>(null);
+  const [currentCallId, setCurrentCallId] = useState<string | null>(null);
   const [showContactDrawer, setShowContactDrawer] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const handleStartCall = (type: 'audio' | 'video') => {
+    if (!user?.id || !otherUserId) {
+      toast.error('Unable to initiate call: contact not available');
+      return;
+    }
+    const newCallId = crypto.randomUUID();
+    setCurrentCallId(newCallId);
+    setActiveCall(type);
+
+    void callSignalingService.sendIncomingCall({
+      callId: newCallId,
+      callerId: user.id,
+      callerName: profile?.full_name || user.email?.split('@')[0] || 'User',
+      callerAvatar: profile?.avatar_url,
+      targetUserId: otherUserId,
+      callType: type,
+      chatId: chatId,
+      timestamp: Date.now(),
+    });
+  };
 
   const { data: blockStatus, refetch: refetchBlockStatus } = useQuery({
     queryKey: ['block-status', user?.id, otherUserId],
@@ -607,7 +630,7 @@ export function PersonalChatView() {
             size="icon"
             className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
             title="Audio Call"
-            onClick={() => setActiveCall('audio')}
+            onClick={() => handleStartCall('audio')}
           >
             <Phone className="h-4 w-4" />
           </Button>
@@ -618,7 +641,7 @@ export function PersonalChatView() {
             size="icon"
             className="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
             title="Video Call"
-            onClick={() => setActiveCall('video')}
+            onClick={() => handleStartCall('video')}
           >
             <Video className="h-4 w-4" />
           </Button>
@@ -1300,6 +1323,8 @@ export function PersonalChatView() {
       <WhatsAppCallModal
         open={!!activeCall}
         onClose={() => setActiveCall(null)}
+        callId={currentCallId || undefined}
+        isCaller={true}
         type={activeCall || 'audio'}
         contactName={title}
         contactUsername={otherUsername ? otherUsername.replace('@', '') : null}
@@ -1330,8 +1355,8 @@ export function PersonalChatView() {
         contactAbout={activeChat?.other_user?.about}
         isOnline={otherIsOnline}
         lastSeenText={presenceData.last_seen_at ? `last seen ${formatLastSeen(presenceData.last_seen_at)}` : undefined}
-        onStartAudioCall={() => setActiveCall('audio')}
-        onStartVideoCall={() => setActiveCall('video')}
+        onStartAudioCall={() => handleStartCall('audio')}
+        onStartVideoCall={() => handleStartCall('video')}
         onOpenSearch={() => setIsSearching(true)}
         onBlockToggle={() => void handleBlockToggle()}
         onReport={() => setShowReportDialog(true)}

@@ -16,6 +16,8 @@ import {
   X,
   Check,
   MessageSquare,
+  Video,
+  Phone,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -27,6 +29,8 @@ import { isOnline } from '@/hooks/use-presence';
 import { channelService } from '@/services/channel.service';
 import type { MessageWithProfile } from '@/services/channel.service';
 import { attachmentService } from '@/services/attachment.service';
+import { meetingService, type MeetingRoomJoinInfo } from '@/services/meeting.service';
+import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
 import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
@@ -39,7 +43,7 @@ import {
   insertMentions,
   type ReceiptStatus,
 } from '@/services/message-receipts.service';
-import type { MessageAttachment, MessageReaction } from '@/types';
+import type { Meeting, MessageAttachment, MessageReaction } from '@/types';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -370,6 +374,8 @@ export function ChannelView() {
   const [editingMessage, setEditingMessage] = useState<MessageWithProfile | null>(null);
   const [editText, setEditText] = useState('');
   const [threadParent, setThreadParent] = useState<ThreadParentMessage | null>(null);
+  const [activeMeeting, setActiveMeeting] = useState<Meeting | null>(null);
+  const [joinInfo, setJoinInfo] = useState<MeetingRoomJoinInfo | null>(null);
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -565,6 +571,33 @@ export function ChannelView() {
     sendMutation.mutate({ content, files: filesToSend });
   };
 
+  const handleStartHuddle = async () => {
+    if (!workspaceId || !user) return;
+    try {
+      const mtg = await meetingService.createMeeting({
+        workspaceId,
+        hostId: user.id,
+        title: `#${channel?.name || 'channel'} Huddle`,
+        type: 'video',
+        instant: true,
+      });
+      const info = await meetingService.joinMeetingRoom(mtg.id, user.id);
+      setJoinInfo(info);
+      setActiveMeeting(mtg);
+
+      // Post broadcast message into channel
+      await channelService.sendMessage(
+        channelId!,
+        user.id,
+        `📹 Live Huddle started in #${channel?.name || 'channel'}. Join the call room now!`,
+        'text'
+      );
+      void queryClient.invalidateQueries({ queryKey: ['channel-messages', channelId] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to start channel huddle');
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -642,6 +675,16 @@ export function ChannelView() {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10"
+            onClick={() => void handleStartHuddle()}
+            title="Start Huddle"
+          >
+            <Video className="h-4 w-4" />
+            <span className="hidden sm:inline">Huddle</span>
+          </Button>
           {membersCount != null && (
             <Badge
               variant="secondary"
@@ -930,6 +973,16 @@ export function ChannelView() {
 
       {/* Thread Drawer */}
       <ThreadDrawer parentMessage={threadParent} onClose={() => setThreadParent(null)} />
+
+      {/* Channel Huddle Room Modal */}
+      <MeetingRoomModal
+        meeting={activeMeeting}
+        joinInfo={joinInfo}
+        onClose={() => {
+          setActiveMeeting(null);
+          setJoinInfo(null);
+        }}
+      />
     </div>
   );
 }

@@ -210,6 +210,15 @@ export function GroupView() {
       const info = await meetingService.joinMeetingRoom(mtg.id, user.id);
       setJoinInfo(info);
       setActiveMeeting(mtg);
+
+      // Post broadcast message into group
+      await groupService.sendMessage(
+        groupId!,
+        user.id,
+        `📹 Live Group Huddle started by ${profile?.full_name || 'Host'}. Join the call room now!`,
+        'text'
+      );
+      void queryClient.invalidateQueries({ queryKey: ['group-messages', groupId] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to start huddle');
     }

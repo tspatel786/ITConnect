@@ -19,6 +19,7 @@ import { authService } from '@/services/auth.service';
 import { personalChatService } from '@/services/personal-chat.service';
 import { NewPersonalChatModal } from './new-personal-chat-modal';
 import { SetUsernameModal } from '@/components/modals/set-username-modal';
+import { IncomingCallListener } from '@/components/chat/incoming-call-listener';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -333,6 +334,7 @@ export function PersonalShell() {
 
       <NewPersonalChatModal open={newChatOpen} onOpenChange={setNewChatOpen} />
       <SetUsernameModal open={setUsernameOpen} onClose={() => setSetUsernameOpen(false)} />
+      <IncomingCallListener />
     </div>
   );
 }
