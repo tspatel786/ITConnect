@@ -22,7 +22,8 @@ serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const resendApiKey = Deno.env.get("RESEND_API_KEY");
-    const appUrl = Deno.env.get("APP_URL") ?? "http://localhost:5173";
+    const emailFrom = Deno.env.get("EMAIL_FROM") ?? "ITConnect <onboarding@resend.dev>";
+    const appUrl = Deno.env.get("APP_URL") ?? "https://itconnect-web.onrender.com";
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
@@ -126,7 +127,7 @@ serve(async (req: Request) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: "ITConnect <noreply@itconnect.io>",
+          from: emailFrom,
           to: [email],
           subject: `You have been invited to join ${orgData.name} on ITConnect`,
           html: `

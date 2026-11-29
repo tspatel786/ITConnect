@@ -39,7 +39,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           .from('meetings')
           .select()
           .eq('workspace_id', ws.id)
-          .order('created_at', { ascending: false })
+          .order('created_at', ascending: false)
           .limit(30);
       if (mounted) {
         setState(() {
@@ -164,7 +164,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                       final m = _meetings[idx];
                       final status = m['status'] as String? ?? 'scheduled';
                       final isLive = status == 'active';
-                      final createdAt = DateTime.tryParse(m['created_at'] ?? '');
+                      final createdAt = DateTime.tryParse((m['created_at'] ?? '').toString());
                       return Card(
                         child: ListTile(
                           leading: CircleAvatar(

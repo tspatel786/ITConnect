@@ -82,7 +82,7 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                     itemBuilder: (_, idx) {
                       final m = _messages[idx];
                       final isMe = m['sender_id'] == me?.id;
-                      final dt = DateTime.tryParse(m['created_at'] ?? '');
+                      final dt = DateTime.tryParse((m['created_at'] ?? '').toString());
                       return Align(
                         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
                         child: Container(

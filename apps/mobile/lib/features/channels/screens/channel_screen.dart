@@ -558,8 +558,8 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                   children: [
                     UserAvatar(
                       radius: 14,
-                      name: parentMessage.sender?.fullName ?? 'Member',
-                      avatarUrl: parentMessage.sender?.avatarUrl,
+                      name: (parentMessage.sender?.fullName ?? 'Member').toString(),
+                      avatarUrl: parentMessage.sender?.avatarUrl?.toString(),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -567,11 +567,11 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            parentMessage.sender?.fullName ?? 'Member',
+                            (parentMessage.sender?.fullName ?? 'Member').toString(),
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                           ),
                           const SizedBox(height: 2),
-                          Text(parentMessage.content as String, style: const TextStyle(fontSize: 13)),
+                          Text((parentMessage.content ?? '').toString(), style: const TextStyle(fontSize: 13)),
                         ],
                       ),
                     ),
@@ -581,7 +581,7 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
               const Divider(height: 1),
               Expanded(
                 child: FutureBuilder<List<dynamic>>(
-                  future: ref.read(messageRepositoryProvider).getThreadReplies(parentMessage.id as String),
+                  future: ref.read(messageRepositoryProvider).getThreadReplies(parentMessage.id.toString()),
                   builder: (ctx, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(child: CircularProgressIndicator());
@@ -603,16 +603,16 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                           children: [
                             UserAvatar(
                               radius: 12,
-                              name: r.sender?.fullName ?? 'Member',
-                              avatarUrl: r.sender?.avatarUrl,
+                              name: (r.sender?.fullName ?? 'Member').toString(),
+                              avatarUrl: r.sender?.avatarUrl?.toString(),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(r.sender?.fullName ?? 'Member', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                                  Text(r.content as String, style: const TextStyle(fontSize: 13)),
+                                  Text((r.sender?.fullName ?? 'Member').toString(), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                  Text((r.content ?? '').toString(), style: const TextStyle(fontSize: 13)),
                                 ],
                               ),
                             ),

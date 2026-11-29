@@ -163,7 +163,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
                         radius: 20,
                       ),
                       title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: Text(profile?['status_message'] ?? profile?['username'] ?? ''),
+                      subtitle: Text((profile?['status_message'] ?? profile?['username'] ?? '').toString()),
                       trailing: Chip(
                         label: Text(
                           role.toUpperCase(),

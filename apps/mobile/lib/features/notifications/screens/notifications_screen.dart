@@ -70,7 +70,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, idx) {
                       final n = _items[idx];
-                      final dt = DateTime.tryParse(n['created_at'] ?? '');
+                      final dt = DateTime.tryParse((n['created_at'] ?? '').toString());
                       return ListTile(
                         leading: const CircleAvatar(child: Icon(Icons.notifications_active_outlined)),
                         title: Text(n['title'] as String? ?? 'Notification',
