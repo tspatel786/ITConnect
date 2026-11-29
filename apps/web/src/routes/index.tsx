@@ -8,7 +8,7 @@ import { AuthGuard } from '@/routes/auth-guard';
 import { LoginPage } from '@/pages/auth/login';
 import { RegisterPage } from '@/pages/auth/register';
 import { ModeSelectPage } from '@/pages/onboarding/mode-select';
-import { PersonalShell } from '@/pages/personal/personal-shell';
+import { PersonalShell, PersonalPlaceholder } from '@/pages/personal/personal-shell';
 import { PersonalChatView } from '@/pages/personal/personal-chat-view';
 import { VerifyEmailPage } from '@/pages/auth/verify-email';
 import { ForgotPasswordPage } from '@/pages/auth/forgot-password';
@@ -84,8 +84,13 @@ export const router = createBrowserRouter([
     element: <AuthGuard />,
     children: [
       {
+        path: '',
         element: <PersonalShell />,
         children: [
+          {
+            index: true,
+            element: <PersonalPlaceholder />,
+          },
           {
             path: ':chatId',
             element: <PersonalChatView />,

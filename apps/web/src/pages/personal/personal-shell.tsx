@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Link, Outlet, useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import {
@@ -25,6 +25,52 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
+
+export interface PersonalShellOutletContext {
+  openNewChat: () => void;
+  openSetUsername: () => void;
+}
+
+export function PersonalPlaceholder() {
+  const { profile } = useAuth();
+  const context = useOutletContext<PersonalShellOutletContext | undefined>();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [usernameOpen, setUsernameOpen] = useState(false);
+
+  const handleStart = context?.openNewChat || (() => setModalOpen(true));
+  const handleSetUser = context?.openSetUsername || (() => setUsernameOpen(true));
+
+  return (
+    <>
+      <div className="flex-1 flex flex-col items-center justify-center text-center p-8 bg-muted/20 h-full">
+        <div className="h-16 w-16 rounded-3xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-4 shadow-xs">
+          <MessageCircle className="h-8 w-8" />
+        </div>
+        <h2 className="text-2xl font-bold tracking-tight">ITConnect WhatsApp-Style Chats</h2>
+        <p className="text-sm text-muted-foreground mt-1.5 max-w-sm">
+          Connect with any colleague, friend or client by @username with real-time delivery and read ticks.
+        </p>
+        <div className="flex items-center gap-3 mt-6">
+          <Button className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2" onClick={handleStart}>
+            <MessageCirclePlus className="h-4 w-4" />
+            Find by @username
+          </Button>
+          {!profile?.username && (
+            <Button variant="outline" onClick={handleSetUser}>
+              Set your @username
+            </Button>
+          )}
+        </div>
+      </div>
+      {!context && (
+        <>
+          <NewPersonalChatModal open={modalOpen} onOpenChange={setModalOpen} />
+          <SetUsernameModal open={usernameOpen} onClose={() => setUsernameOpen(false)} />
+        </>
+      )}
+    </>
+  );
+}
 
 export function PersonalShell() {
   const { chatId } = useParams<{ chatId?: string }>();
@@ -281,30 +327,7 @@ export function PersonalShell() {
 
       {/* Main chat pane */}
       <main className={cn('flex-1 flex flex-col overflow-hidden', !chatId && 'hidden md:flex')}>
-        {chatId ? (
-          <Outlet />
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-8 bg-muted/20">
-            <div className="h-16 w-16 rounded-3xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-4 shadow-xs">
-              <MessageCircle className="h-8 w-8" />
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight">ITConnect WhatsApp-Style Chats</h2>
-            <p className="text-sm text-muted-foreground mt-1.5 max-w-sm">
-              Connect with any colleague, friend or client by @username with real-time delivery and read ticks.
-            </p>
-            <div className="flex items-center gap-3 mt-6">
-              <Button className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2" onClick={() => setNewChatOpen(true)}>
-                <MessageCirclePlus className="h-4 w-4" />
-                Find by @username
-              </Button>
-              {!profile?.username && (
-                <Button variant="outline" onClick={() => setSetUsernameOpen(true)}>
-                  Set your @username
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
+        <Outlet context={{ openNewChat: () => setNewChatOpen(true), openSetUsername: () => setSetUsernameOpen(true) }} />
       </main>
 
       <NewPersonalChatModal open={newChatOpen} onOpenChange={setNewChatOpen} />
