@@ -6,7 +6,6 @@ import { AdminLayout } from '@/layouts/admin-layout';
 import { AuthGuard } from '@/routes/auth-guard';
 
 import { LoginPage } from '@/pages/auth/login';
-import { PhoneLoginPage } from '@/pages/auth/phone-login';
 import { RegisterPage } from '@/pages/auth/register';
 import { ModeSelectPage } from '@/pages/onboarding/mode-select';
 import { PersonalShell } from '@/pages/personal/personal-shell';
@@ -43,10 +42,6 @@ export const router = createBrowserRouter([
       {
         path: '/login',
         element: <LoginPage />,
-      },
-      {
-        path: '/phone-login',
-        element: <PhoneLoginPage />,
       },
       {
         path: '/register',

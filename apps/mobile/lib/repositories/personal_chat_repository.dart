@@ -29,7 +29,7 @@ class PersonalChatRepository {
         .from('profiles')
         .select('id, full_name, avatar_url, phone, username, about')
         .neq('id', excludeUserId)
-        .or('full_name.ilike.%$clean%,username.ilike.%${clean.replaceAll('@', '')}%,phone.ilike.%$clean%')
+        .or('full_name.ilike.%$clean%,username.ilike.%${clean.replaceAll('@', '')}%')
         .limit(20);
     return List<Map<String, dynamic>>.from(rows);
   }

@@ -160,7 +160,7 @@ export function PersonalShell() {
               variant="ghost"
               size="icon"
               className="h-8 w-8 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10"
-              title="New Chat by @username or Phone"
+              title="New Chat by @username"
               onClick={() => setNewChatOpen(true)}
             >
               <MessageCirclePlus className="h-4 w-4" />
@@ -200,7 +200,7 @@ export function PersonalShell() {
                 <MessageCircle className="h-6 w-6" />
               </div>
               <p className="text-xs text-muted-foreground">
-                No personal chats yet. Find anyone by their @username or phone number!
+                No personal chats yet. Find anyone by their @username!
               </p>
               <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5" onClick={() => setNewChatOpen(true)}>
                 <MessageCirclePlus className="h-4 w-4" />
@@ -290,7 +290,7 @@ export function PersonalShell() {
             </div>
             <h2 className="text-2xl font-bold tracking-tight">ITConnect WhatsApp-Style Chats</h2>
             <p className="text-sm text-muted-foreground mt-1.5 max-w-sm">
-              Connect with any colleague, friend or client by @username or phone number with real-time delivery and read ticks.
+              Connect with any colleague, friend or client by @username with real-time delivery and read ticks.
             </p>
             <div className="flex items-center gap-3 mt-6">
               <Button className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2" onClick={() => setNewChatOpen(true)}>

@@ -293,10 +293,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // Phone
+                // Phone (Optional, Unverified Display Only)
                 CustomTextField(
                   controller: _phoneController,
-                  label: 'Phone Number',
+                  label: 'Phone Number (Optional, Unverified)',
                   hint: '+1 (555) 000-0000',
                   keyboardType: TextInputType.phone,
                   prefixIcon: const Icon(Icons.phone_outlined, size: 20),

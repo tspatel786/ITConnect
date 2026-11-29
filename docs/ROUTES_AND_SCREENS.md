@@ -10,8 +10,8 @@
 | Route Path | Guard / Protection | Component Element | Status | Page Content & Primary Actions | Dead Buttons / Issues Found |
 |---|---|---|---|---|---|
 | `/` | Public | `<Navigate to="/login" replace />` | **OK** | Redirects to login page. | None |
-| `/login` | Public (`AuthLayout`) | `LoginPage` | **OK** | Email & Password inputs, Remember Me, Submit, Links to `/register`, `/phone-login`, `/forgot-password`. | None |
-| `/phone-login` | Public (`AuthLayout`) | `PhoneLoginPage` | **OK** | Country code, Phone number input, 6-digit OTP verification input, Resend OTP timer. | None |
+| `/login` | Public (`AuthLayout`) | `LoginPage` | **OK** | Email & Password inputs, Remember Me, Submit, Links to `/register`, `/forgot-password`. | None |
+| `/phone-login` | None | None | **Removed** | Route deleted. SMS login discontinued across platform. | None |
 | `/register` | Public (`AuthLayout`) | `RegisterPage` | **OK** | Full name, Email, Password, Terms checkbox, Submit button. | None |
 | `/verify-email` | Public | `VerifyEmailPage` | **OK** | 6-digit OTP confirmation, automatic URL token acceptance. | None |
 | `/forgot-password`| Public (`AuthLayout`) | `ForgotPasswordPage` | **OK** | Email input, Reset link dispatcher. | None |
@@ -50,8 +50,8 @@
 
 | Screen / Widget | Navigation Route | Provider / Repository | Status | Key Features & Implementation |
 |---|---|---|---|---|
-| `LoginScreen` | `/login` | `authServiceProvider` | **OK** | Email & Password authentication, link to `/register` and `/phone-login`. |
-| `PhoneLoginScreen` | `/phone-login` | `supabaseService` | **OK** | Phone OTP entry and verification screen. |
+| `LoginScreen` | `/login` | `authServiceProvider` | **OK** | Email & Password authentication, link to `/register` and `/forgot-password`. |
+| `PhoneLoginScreen` | None | None | **Removed** | Screen and route deleted. SMS login discontinued. |
 | `RegisterScreen` | `/register` | `authServiceProvider` | **OK** | Account creation form with name, email, password. |
 | `ForgotPasswordScreen`| `/forgot-password`| `authServiceProvider` | **OK** | Password reset request. |
 | `ModeSelectScreen` | `/onboarding` | `profileServiceProvider` | **OK** | Choose Personal mode vs Company mode. |

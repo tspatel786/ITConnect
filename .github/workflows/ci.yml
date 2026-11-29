@@ -46,3 +46,6 @@ jobs:
           test -f supabase/migrations/20241129000009_saas_hardening_and_personal_chats.sql
           test -f supabase/migrations/20241129000010_advanced_features.sql
           echo "All migrations intact."
+
+      - name: Verify No SMS or Phone Auth (SMS Guard)
+        run: node scripts/verify-no-sms.cjs

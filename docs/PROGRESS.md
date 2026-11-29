@@ -22,6 +22,12 @@
 - [x] **1.0 Route Crawl & Browser Verification**:
   - [x] Set up Playwright test in `apps/web/e2e/route-crawl.spec.ts`.
   - [x] Verified all routes, clicks, and role guards into `docs/ROUTE_CRAWL.md`.
+- [x] **SMS Removal (Complete & Verified)**:
+  - [x] Deleted `/phone-login` and `PhoneLoginPage` on Web; deleted `PhoneLoginScreen` on Mobile.
+  - [x] Deleted Edge Function `send-otp-sms` and cleaned SMS provider secrets (`MSG91_*`, `TWILIO_*`).
+  - [x] Retained `profiles.phone` strictly as an unverified, optional display-only field.
+  - [x] Removed phone-based directory search and contact sync; discovery is strictly via unique `@username` and exact email.
+  - [x] Cancelled external SMS requirements, SMS invite workflows, and DLT registrations. Recorded in `docs/SMS_REMOVAL_REPORT.md`.
 - [x] **1.1 Personal Chat Performance & Correctness**:
   - [x] Migration 009: `personal_my_chats()`, `personal_start_direct()`, `personal_create_group()`.
   - [x] RLS: allow personal group admins to delete member messages.

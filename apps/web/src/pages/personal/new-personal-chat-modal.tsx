@@ -96,7 +96,7 @@ export function NewPersonalChatModal({
             New WhatsApp-Style Chat
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Find anyone instantly by their @username, full name, or phone number.
+            Find anyone instantly by their @username or full name.
           </DialogDescription>
         </DialogHeader>
 
@@ -148,7 +148,7 @@ export function NewPersonalChatModal({
                         )}
                       </div>
                       <p className="text-[11px] text-muted-foreground truncate">
-                        {person.about || person.phone || 'Available on ITConnect'}
+                        {person.about || 'Available on ITConnect'}
                       </p>
                     </div>
                   </div>

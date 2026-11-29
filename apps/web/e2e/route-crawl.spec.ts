@@ -8,7 +8,6 @@ import { test, expect } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
   '/login',
-  '/phone-login',
   '/register',
   '/forgot-password',
   '/reset-password',

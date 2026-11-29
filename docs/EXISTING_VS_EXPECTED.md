@@ -15,7 +15,7 @@
 | Expected SaaS Capability | Status | Reference in FEATURE_INVENTORY.md | Current Reality & Platform State |
 |---|---|---|---|
 | Email & Password sign-in / registration | **Have** | [Section A: Email & Password Login](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | Full flow active on Web and Mobile with Supabase Auth. |
-| Phone Number OTP login with SMS dispatch | **Have** | [Section A: Phone Number OTP Login](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | Rate-limited Edge Function `send-otp-sms` with fallback logger. |
+| Phone Number OTP login with SMS dispatch | **Removed** | [Section A: Phone Number OTP Login](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | SMS removed completely. Auth is strictly Email + Password. |
 | Email confirmation / token verification | **Have** | [Section A: Email Verification](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | Dedicated route `/verify-email` on Web; magic link deep link on Mobile. |
 | Self-service password reset | **Have** | [Section A: Forgot / Reset Password](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | Complete reset token email generation and update password screen. |
 | Onboarding mode selection (Personal vs Work) | **Have** | [Section A: Onboarding Mode Select](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#a-authentication-and-accounts) | `/onboarding` screen routes users into personal chat or company workspace. |
@@ -74,7 +74,7 @@
 |---|---|---|---|
 | Personal 1:1 chat without org/workspace | **Have** | [Section F: Personal 1:1 Direct Chats](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Fast single-RPC list (`personal_my_chats`) and `personal_start_direct`. |
 | Personal group chats | **Have** | [Section F: Personal Group Chats](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Multi-user personal group with `personal_create_group` RPC. |
-| Contact lookup by phone or @username | **Have** | [Section F: Phone & @username Search](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Fast contact discovery matching phone, username, or name. |
+| Contact lookup by @username | **Have** | [Section F: @username & Name Search](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Fast contact discovery matching unique @username or name. |
 | Delivery & Read double-ticks | **Have** | [Section F: Delivery & Read Ticks](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Double checks with blue ticks on participant view. |
 | Voice notes recording & playback | **Partial** | [Section F: Voice Notes](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Web records via MediaRecorder; mobile player works, hardware mic input pending. |
 | Photos & video attachments | **Have** | [Section F: Media Attachments](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#f-personal-chat-whatsapp-style) | Photo picker and video file transfer active on both platforms. |
@@ -114,7 +114,7 @@
 |---|---|---|---|
 | Global Command Palette (Ctrl+K) | **Have** | [Section I: Global Command Palette](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#i-search) | Multi-entity instant search modal on Web. |
 | In-channel message keyword filter | **Have** | [Section I: In-Channel / In-Chat Search](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#i-search) | Filter search bar in conversation header. |
-| Contact discovery by phone/username | **Have** | [Section I: Contact Search](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#i-search) | Indexed search query matching username, phone, or name. |
+| Contact discovery by username | **Have** | [Section I: Contact Search](file:///d:/ITConnect/docs/FEATURE_INVENTORY.md#i-search) | Indexed search query matching unique username or name. |
 
 ---
 

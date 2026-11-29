@@ -61,7 +61,7 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
               TextField(
                 controller: searchCtrl,
                 decoration: const InputDecoration(
-                  hintText: 'Search phone (+91...), @username, or name',
+                  hintText: 'Search by @username or name',
                   prefixIcon: Icon(Icons.search),
                 ),
                 onChanged: (q) async {
@@ -79,7 +79,7 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
                     return ListTile(
                       leading: CircleAvatar(child: Text((u['full_name'] as String? ?? 'U')[0].toUpperCase())),
                       title: Text(u['full_name'] as String? ?? 'User'),
-                      subtitle: Text((u['username'] != null ? '@${u['username']}' : (u['phone'] ?? '')).toString()),
+                      subtitle: Text((u['username'] != null ? '@${u['username']}' : (u['about'] ?? 'Available on ITConnect')).toString()),
                       onTap: () async {
                         final chatId = await _repo.startPersonalChat(u['id'] as String);
                         if (ctx.mounted) Navigator.pop(ctx);

@@ -165,7 +165,7 @@ export const personalChatService = {
     });
   },
 
-  async findUserByPhoneOrUsername(query: string, excludeUserId: string) {
+  async findUserForChat(query: string, excludeUserId: string) {
     const clean = query.trim();
     if (!clean) {
       // Return top available users so the user does not face an empty search view
@@ -187,12 +187,10 @@ export const personalChatService = {
     }
 
     const usernameClean = clean.replace(/^@/, '').toLowerCase();
-    const digits = clean.replace(/\D/g, '');
+    const isEmail = clean.includes('@') && clean.includes('.');
 
+    // Strictly search by @username (prefix/exact) or full_name (no phone number matching)
     const filters: string[] = [`username.ilike.%${usernameClean}%`, `full_name.ilike.%${clean}%`];
-    if (digits.length >= 4) {
-      filters.push(`phone.ilike.%${digits}%`);
-    }
 
     const { data, error } = await supabase
       .from('profiles')
@@ -210,6 +208,10 @@ export const personalChatService = {
       username?: string | null;
       about?: string | null;
     }>;
+  },
+
+  async findUserByPhoneOrUsername(query: string, excludeUserId: string) {
+    return this.findUserForChat(query, excludeUserId);
   },
 
   async getChatDetails(chatId: string, userId: string): Promise<PersonalChatSummary | null> {

@@ -143,7 +143,7 @@ export function ProfileSettingsPage() {
         <CardHeader>
           <CardTitle className="text-lg">Personal Information</CardTitle>
           <CardDescription>
-            Just like WhatsApp, your @username and phone let friends and colleagues message you directly.
+            Your unique @username lets friends and colleagues message you directly.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -254,11 +254,14 @@ export function ProfileSettingsPage() {
                       <FormItem>
                         <FormLabel className="flex items-center gap-1.5">
                           <Phone className="h-3.5 w-3.5 text-muted-foreground" />
-                          <span>Mobile Number (Optional)</span>
+                          <span>Mobile Number (Optional, Unverified Display Only)</span>
                         </FormLabel>
                         <FormControl>
                           <Input placeholder="+91 98765 43210" disabled={isSaving} {...field} />
                         </FormControl>
+                        <p className="text-[11px] text-muted-foreground mt-1">
+                          For display only. ITConnect does not send SMS and never uses phone numbers for authentication or verification.
+                        </p>
                         <FormDescription className="text-[11px]">
                           Used for contact discovery and WhatsApp parity sync.
                         </FormDescription>

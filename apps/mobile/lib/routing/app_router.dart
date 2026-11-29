@@ -5,7 +5,6 @@ import '../features/admin/screens/admin_screen.dart';
 import '../features/auth/screens/accept_invite_screen.dart';
 import '../features/auth/screens/forgot_password_screen.dart';
 import '../features/auth/screens/login_screen.dart';
-import '../features/auth/screens/phone_login_screen.dart';
 import '../features/auth/screens/register_screen.dart';
 import '../features/calls/screens/calls_screen.dart';
 import '../features/channels/screens/channel_screen.dart';
@@ -29,7 +28,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       final session = Supabase.instance.client.auth.currentSession;
       final isAuth = session != null;
       final isAuthRoute = state.matchedLocation == '/login' ||
-          state.matchedLocation == '/phone-login' ||
           state.matchedLocation == '/register' ||
           state.matchedLocation == '/forgot-password';
 
@@ -41,10 +39,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (_, __) => const LoginScreen(),
-      ),
-      GoRoute(
-        path: '/phone-login',
-        builder: (_, __) => const PhoneLoginScreen(),
       ),
       GoRoute(
         path: '/register',

@@ -32,7 +32,6 @@
 | **BUG-15** | **P3** | `apps/mobile/lib/features/chat/widgets/message_composer.dart#L70-L115` | Typing `@` in the mobile message composer inputs the symbol, but does not present a floating member autocomplete popup like the Web composer. | Inline mention popover overlay is implemented on Web via React state; mobile requires a `CompositedTransformTarget` layer overlay. |
 | **BUG-16** | **P3** | `apps/mobile/lib/features/chat/screens/personal_chat_screen.dart#L180-L210` | Long-pressing a personal chat on mobile offers Delete, but does not show Pin / Mute toggles directly in the context menu. | `personal_chat_members.is_pinned` and `is_muted` are supported by the backend RPC, but the mobile tile context menu is missing the action buttons. |
 | **BUG-17** | **P3** | `apps/web/src/components/search/search-modal.tsx#L80-L140` | Global search on Web queries channels, messages, and profiles; mobile has two separate search screens (chat search vs contact search). | Mobile lacks a unified multi-entity global command palette equivalent to Web's `Ctrl+K`. |
-| **BUG-18** | **P3** | `supabase/functions/send-otp-sms/index.ts#L45-L80` | Phone OTP defaults to console logging in development mode if neither `MSG91_AUTH_KEY` nor `TWILIO_ACCOUNT_SID` is supplied. | Intentional development fallback; requires live SMS vendor credentials in production for actual carrier delivery. |
 
 ---
 
