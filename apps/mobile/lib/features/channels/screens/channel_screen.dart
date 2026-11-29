@@ -1,13 +1,16 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/extensions/context_extensions.dart';
-import '../../../models/message.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/channel_provider.dart';
 import '../../../providers/message_provider.dart';
+import '../../../repositories/channel_repository.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/user_avatar.dart';
 
@@ -24,12 +27,36 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   bool _isSending = false;
+  int _lastCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final user = ref.read(currentUserProvider);
+      if (user != null) {
+        ChannelRepository().markChannelRead(widget.channelId, user.id);
+      }
+    });
+  }
 
   @override
   void dispose() {
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent + 60,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> _sendMessage() async {
@@ -46,24 +73,12 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
     setState(() => _isSending = true);
 
     try {
-      final messageService = ref.read(messageServiceProvider);
-      await messageService.sendMessage(
-        senderId: user.id,
-        channelId: widget.channelId,
-        content: text,
-      );
-      ref.invalidate(channelMessagesProvider(widget.channelId));
-
-      // Scroll to bottom
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent + 60,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
+      await ref.read(messageRepositoryProvider).sendMessage(
+            senderId: user.id,
+            channelId: widget.channelId,
+            content: text,
           );
-        }
-      });
+      _scrollToBottom();
     } catch (e) {
       if (mounted) {
         context.showSnackBar('Failed to send message: $e', isError: true);
@@ -75,10 +90,115 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
     }
   }
 
+  Future<void> _pickAndUploadAttachment() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+
+    final result = await FilePicker.platform.pickFiles();
+    if (result == null || result.files.isEmpty) return;
+
+    final picked = result.files.first;
+    if (picked.path == null) return;
+
+    setState(() => _isSending = true);
+    try {
+      final file = File(picked.path!);
+      final client = Supabase.instance.client;
+      final msg = await ref.read(messageRepositoryProvider).sendMessage(
+            senderId: user.id,
+            channelId: widget.channelId,
+            content: 'Shared ${picked.name}',
+            type: 'file',
+          );
+      final storagePath =
+          'channels/${widget.channelId}/${msg.id}/${DateTime.now().millisecondsSinceEpoch}-${picked.name}';
+      await client.storage.from('message-attachments').upload(storagePath, file);
+      await client.from('message_attachments').insert({
+        'message_id': msg.id,
+        'file_name': picked.name,
+        'file_url': storagePath,
+        'file_size': picked.size,
+        'file_type': picked.extension ?? 'application/octet-stream',
+      });
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        context.showSnackBar('Upload failed: $e', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _addReaction(String messageId, String emoji) async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    try {
+      await Supabase.instance.client.from('message_reactions').upsert({
+        'message_id': messageId,
+        'user_id': user.id,
+        'emoji': emoji,
+      }, onConflict: 'message_id,user_id,emoji');
+      if (mounted) context.showSnackBar('Reacted with $emoji');
+    } catch (_) {}
+  }
+
+  void _showMembersSheet() async {
+    final members = await ChannelRepository().getChannelMembers(widget.channelId);
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(Icons.group_outlined),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Channel Members (${members.length})',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: members.length,
+                itemBuilder: (_, idx) {
+                  final row = members[idx];
+                  final profile = row['profiles'] as Map<String, dynamic>?;
+                  final name = profile?['full_name'] as String? ?? 'Member';
+                  final role = row['role'] as String? ?? 'member';
+                  return ListTile(
+                    leading: UserAvatar(
+                      radius: 18,
+                      name: name,
+                      avatarUrl: profile?['avatar_url'] as String?,
+                    ),
+                    title: Text(name),
+                    trailing: role != 'member'
+                        ? Chip(label: Text(role, style: const TextStyle(fontSize: 11)))
+                        : null,
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final channelAsync = ref.watch(channelDetailsProvider(widget.channelId));
-    final messagesAsync = ref.watch(channelMessagesProvider(widget.channelId));
+    final messagesAsync = ref.watch(realtimeChannelMessagesProvider(widget.channelId));
     final currentUser = ref.watch(currentUserProvider);
 
     return Scaffold(
@@ -116,22 +236,14 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.videocam_outlined),
-            tooltip: 'Huddle / Meeting',
-            onPressed: () {
-              context.showSnackBar('Starting live huddle...');
-            },
-          ),
-          IconButton(
             icon: const Icon(Icons.info_outline_rounded),
-            tooltip: 'Channel Details',
-            onPressed: () {},
+            tooltip: 'Channel Members',
+            onPressed: _showMembersSheet,
           ),
         ],
       ),
       body: Column(
         children: [
-          // Messages List
           Expanded(
             child: messagesAsync.when(
               data: (messages) {
@@ -141,6 +253,11 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                     title: 'Welcome to this channel!',
                     description: 'This is the start of the channel. Send a message to say hello.',
                   );
+                }
+
+                if (messages.length != _lastCount) {
+                  _lastCount = messages.length;
+                  _scrollToBottom();
                 }
 
                 return ListView.builder(
@@ -199,25 +316,51 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: isMe
-                                        ? AppColors.primary.withOpacity(0.08)
-                                        : AppColors.surface,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
+                                InkWell(
+                                  onLongPress: () {
+                                    showModalBottomSheet(
+                                      context: context,
+                                      builder: (ctx) => SafeArea(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 12),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                                            children: ['👍', '❤️', '😂', '😮', '🎉']
+                                                .map(
+                                                  (e) => IconButton(
+                                                    onPressed: () {
+                                                      Navigator.pop(ctx);
+                                                      _addReaction(message.id, e);
+                                                    },
+                                                    icon: Text(e, style: const TextStyle(fontSize: 22)),
+                                                  ),
+                                                )
+                                                .toList(),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    decoration: BoxDecoration(
                                       color: isMe
-                                          ? AppColors.primary.withOpacity(0.2)
-                                          : AppColors.border,
+                                          ? AppColors.primary.withOpacity(0.08)
+                                          : AppColors.surface,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: isMe
+                                            ? AppColors.primary.withOpacity(0.2)
+                                            : AppColors.border,
+                                      ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    message.content,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      color: AppColors.textPrimary,
-                                      height: 1.35,
+                                    child: Text(
+                                      message.content,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        color: AppColors.textPrimary,
+                                        height: 1.35,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -235,7 +378,7 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
             ),
           ),
 
-          // Message Composer Input Box
+          // Message Composer
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -250,9 +393,7 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                 children: [
                   IconButton(
                     icon: const Icon(Icons.attach_file_rounded, color: AppColors.textSecondary),
-                    onPressed: () {
-                      context.showSnackBar('Attachment picker');
-                    },
+                    onPressed: _isSending ? null : _pickAndUploadAttachment,
                   ),
                   Expanded(
                     child: TextField(

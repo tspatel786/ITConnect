@@ -11,6 +11,7 @@ interface SelectContextType {
   triggerRef: React.RefObject<HTMLButtonElement | null>;
   selectedLabel: string;
   setSelectedLabel: (label: string) => void;
+  disabled?: boolean;
 }
 
 const SelectContext = React.createContext<SelectContextType | null>(null);
@@ -19,6 +20,7 @@ export interface SelectProps {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  disabled?: boolean;
   children: React.ReactNode;
 }
 
@@ -26,6 +28,7 @@ export function Select({
   value: controlledValue,
   defaultValue = "",
   onValueChange,
+  disabled,
   children,
 }: SelectProps) {
   const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue);
@@ -56,6 +59,7 @@ export function Select({
         triggerRef,
         selectedLabel,
         setSelectedLabel,
+        disabled,
       }}
     >
       <div className="relative inline-block w-full">{children}</div>
@@ -66,9 +70,10 @@ export function Select({
 export const SelectTrigger = React.forwardRef<
   HTMLButtonElement,
   React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ className, children, onClick, ...props }, ref) => {
+>(({ className, children, onClick, disabled, ...props }, ref) => {
   const context = React.useContext(SelectContext);
   if (!context) throw new Error("SelectTrigger must be used within Select");
+  const isDisabled = context.disabled || disabled;
 
   const combinedRef = React.useCallback(
     (node: HTMLButtonElement | null) => {
@@ -83,11 +88,13 @@ export const SelectTrigger = React.forwardRef<
     <button
       ref={combinedRef}
       type="button"
+      disabled={isDisabled}
       className={cn(
         "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       onClick={(e) => {
+        if (isDisabled) return;
         context.setOpen((prev) => !prev);
         onClick?.(e);
       }}

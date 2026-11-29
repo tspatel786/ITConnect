@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../../core/constants/app_colors.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../models/message.dart';
@@ -8,6 +10,16 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/message_provider.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/user_avatar.dart';
+
+// ---------------------------------------------------------------------------
+// Quick reactions
+// ---------------------------------------------------------------------------
+
+const _quickReactions = ['👍', '❤️', '😂'];
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
 
 class MessageScreen extends ConsumerStatefulWidget {
   final String conversationId;
@@ -22,6 +34,27 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   bool _isSending = false;
+
+  /// Whether the list is scrolled close enough to the bottom that we should
+  /// auto-scroll when a new message arrives.
+  bool get _isNearBottom {
+    if (!_scrollController.hasClients) return true;
+    final pos = _scrollController.position;
+    return pos.maxScrollExtent - pos.pixels < 120;
+  }
+
+  void _scrollToBottom({bool animated = true}) {
+    if (!_scrollController.hasClients) return;
+    if (animated) {
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    } else {
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    }
+  }
 
   @override
   void dispose() {
@@ -44,54 +77,69 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
     setState(() => _isSending = true);
 
     try {
-      final messageService = ref.read(messageServiceProvider);
-      await messageService.sendMessage(
+      final repo = ref.read(messageRepositoryProvider);
+      await repo.sendMessage(
         senderId: user.id,
         conversationId: widget.conversationId,
         content: text,
       );
-      ref.invalidate(directMessagesProvider(widget.conversationId));
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent + 60,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-          );
-        }
-      });
+      // The realtime stream will update the list; just ensure we scroll.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     } catch (e) {
       if (mounted) {
         context.showSnackBar('Failed to send message: $e', isError: true);
       }
     } finally {
-      if (mounted) {
-        setState(() => _isSending = false);
-      }
+      if (mounted) setState(() => _isSending = false);
     }
+  }
+
+  Future<void> _addReaction(String messageId, String emoji) async {
+    final userId = ref.read(currentUserProvider)?.id;
+    if (userId == null) return;
+    try {
+      await Supabase.instance.client.from('message_reactions').upsert({
+        'message_id': messageId,
+        'user_id': userId,
+        'emoji': emoji,
+      }, onConflict: 'message_id,user_id,emoji');
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
-    final messagesAsync = ref.watch(directMessagesProvider(widget.conversationId));
+    // Use the realtime stream provider instead of the one-shot FutureProvider.
+    final messagesAsync =
+        ref.watch(realtimeDirectMessagesProvider(widget.conversationId));
     final currentUser = ref.watch(currentUserProvider);
+
+    // Auto-scroll when new messages arrive (only if near bottom).
+    ref.listen<AsyncValue<List<Message>>>(
+      realtimeDirectMessagesProvider(widget.conversationId),
+      (_, next) {
+        if (next is AsyncData<List<Message>> && _isNearBottom) {
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => _scrollToBottom());
+        }
+      },
+    );
 
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Row(
+        title: const Row(
           children: [
-            const UserAvatar(
+            UserAvatar(
               radius: 18,
               name: 'Direct Message',
               status: 'online',
               showStatus: true,
             ),
-            const SizedBox(width: 10),
+            SizedBox(width: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
+              children: [
                 Text(
                   'Conversation',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
@@ -108,105 +156,71 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
           IconButton(
             icon: const Icon(Icons.phone_outlined),
             tooltip: 'Audio Call',
-            onPressed: () {
-              context.showSnackBar('Starting voice call...');
-            },
+            onPressed: () => context.showSnackBar('Starting voice call...'),
           ),
           IconButton(
             icon: const Icon(Icons.videocam_outlined),
             tooltip: 'Video Call',
-            onPressed: () {
-              context.showSnackBar('Starting video call...');
-            },
+            onPressed: () => context.showSnackBar('Starting video call...'),
           ),
         ],
       ),
       body: Column(
         children: [
-          // Messages list
+          // ── Messages list ──────────────────────────────────────────────
           Expanded(
             child: messagesAsync.when(
               data: (messages) {
                 if (messages.isEmpty) {
-                  return EmptyState(
+                  return const EmptyState(
                     icon: Icons.chat_bubble_outline_rounded,
                     title: 'Start of Conversation',
-                    description: 'This is the very beginning of your direct message history.',
+                    description:
+                        'This is the very beginning of your direct message history.',
                   );
                 }
 
                 return ListView.builder(
                   controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 12),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final message = messages[index];
                     final isMe = message.senderId == currentUser?.id;
-                    final timeStr = DateFormat('h:mm a').format(message.createdAt);
-
-                    return Align(
-                      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.75,
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isMe ? AppColors.primary : AppColors.surface,
-                          borderRadius: BorderRadius.only(
-                            topLeft: const Radius.circular(16),
-                            topRight: const Radius.circular(16),
-                            bottomLeft: Radius.circular(isMe ? 16 : 4),
-                            bottomRight: Radius.circular(isMe ? 4 : 16),
-                          ),
-                          border: isMe ? null : Border.all(color: AppColors.border),
-                        ),
-                        child: Column(
-                          crossAxisAlignment:
-                              isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              message.content,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: isMe ? Colors.white : AppColors.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              timeStr,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: isMe ? Colors.white70 : AppColors.textMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                    return _MessageBubble(
+                      message: message,
+                      isMe: isMe,
+                      onReact: _addReaction,
                     );
                   },
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(child: Text('Error: $err')),
+              loading: () =>
+                  const Center(child: CircularProgressIndicator()),
+              error: (err, _) =>
+                  Center(child: Text('Error loading messages: $err')),
             ),
           ),
 
-          // Composer
+          // ── Composer ───────────────────────────────────────────────────
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: Theme.of(context).scaffoldBackgroundColor,
-              border: const Border(top: BorderSide(color: AppColors.border)),
+              border: const Border(
+                  top: BorderSide(color: AppColors.border)),
             ),
             child: SafeArea(
               top: false,
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.attach_file_rounded, color: AppColors.textSecondary),
-                    onPressed: () => context.showSnackBar('Attach photo/document'),
+                    icon: const Icon(Icons.attach_file_rounded,
+                        color: AppColors.textSecondary),
+                    onPressed: () =>
+                        context.showSnackBar('Attach photo/document'),
                   ),
                   Expanded(
                     child: TextField(
@@ -216,7 +230,8 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
                       decoration: const InputDecoration(
                         hintText: 'Type a message...',
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
                       ),
                       onSubmitted: (_) => _sendMessage(),
                     ),
@@ -237,7 +252,8 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.send_rounded, color: Colors.white, size: 18),
+                          : const Icon(Icons.send_rounded,
+                              color: Colors.white, size: 18),
                       onPressed: _isSending ? null : _sendMessage,
                     ),
                   ),
@@ -247,6 +263,187 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Message bubble
+// ---------------------------------------------------------------------------
+
+class _MessageBubble extends StatelessWidget {
+  final Message message;
+  final bool isMe;
+  final Future<void> Function(String messageId, String emoji) onReact;
+
+  const _MessageBubble({
+    required this.message,
+    required this.isMe,
+    required this.onReact,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final timeStr = DateFormat('h:mm a').format(message.createdAt);
+    final sender = message.sender;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment:
+            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          // Avatar (shown for others only)
+          if (!isMe) ...[
+            UserAvatar(
+              avatarUrl: sender?.avatarUrl,
+              name: sender?.fullName ?? 'User',
+              radius: 16,
+            ),
+            const SizedBox(width: 8),
+          ],
+
+          // Bubble + meta
+          Column(
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              // Sender name (shown for others only)
+              if (!isMe && sender != null) ...[
+                Text(
+                  sender.fullName,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+              ],
+
+              // Bubble
+              Container(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.of(context).size.width * 0.72,
+                ),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color:
+                      isMe ? AppColors.primary : AppColors.surface,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(16),
+                    topRight: const Radius.circular(16),
+                    bottomLeft: Radius.circular(isMe ? 16 : 4),
+                    bottomRight: Radius.circular(isMe ? 4 : 16),
+                  ),
+                  border: isMe
+                      ? null
+                      : Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: isMe
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message.content,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: isMe
+                            ? Colors.white
+                            : AppColors.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          timeStr,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: isMe
+                                ? Colors.white70
+                                : AppColors.textMuted,
+                          ),
+                        ),
+                        if (message.isEdited) ...[
+                          const SizedBox(width: 4),
+                          Text(
+                            '(edited)',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontStyle: FontStyle.italic,
+                              color: isMe
+                                  ? Colors.white54
+                                  : AppColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // Quick reaction row
+              const SizedBox(height: 2),
+              _ReactionRow(
+                messageId: message.id,
+                isMe: isMe,
+                onReact: onReact,
+              ),
+            ],
+          ),
+
+          // Spacer for "my" messages where avatar would appear
+          if (isMe) const SizedBox(width: 40),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reaction row
+// ---------------------------------------------------------------------------
+
+class _ReactionRow extends StatelessWidget {
+  final String messageId;
+  final bool isMe;
+  final Future<void> Function(String messageId, String emoji) onReact;
+
+  const _ReactionRow({
+    required this.messageId,
+    required this.isMe,
+    required this.onReact,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: _quickReactions
+          .map(
+            (emoji) => GestureDetector(
+              onTap: () => onReact(messageId, emoji),
+              child: Container(
+                margin: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(emoji,
+                    style: const TextStyle(fontSize: 13)),
+              ),
+            ),
+          )
+          .toList(),
     );
   }
 }

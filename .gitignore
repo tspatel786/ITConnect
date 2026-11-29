@@ -13,6 +13,7 @@ dist/
 
 # Supabase
 .supabase/
+supabase/.temp/
 
 # Flutter / Dart
 .dart_tool/

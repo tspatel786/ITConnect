@@ -2,11 +2,11 @@ class AppConstants {
   static const String appName = 'ITConnect';
   static const String supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
-    defaultValue: 'http://localhost:54321',
+    defaultValue: 'https://luneqznvgoilkadpkjki.supabase.co',
   );
   static const String supabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
-    defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy_anon_key',
+    defaultValue: 'sb_publishable_eqm_hmebBPKJoX8a_ZTyYw_bN8APjTf',
   );
   static const String liveKitUrl = String.fromEnvironment(
     'LIVEKIT_URL',

@@ -46,8 +46,8 @@ export function Tooltip({ children, delayDuration = 300 }: { children: React.Rea
 
 export const TooltipTrigger = React.forwardRef<
   HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, children, ...props }, ref) => {
+  React.HTMLAttributes<HTMLDivElement> & { asChild?: boolean }
+>(({ className, children, asChild: _asChild, ...props }, ref) => {
   const context = React.useContext(TooltipContext);
   if (!context) throw new Error("TooltipTrigger must be used within Tooltip");
 

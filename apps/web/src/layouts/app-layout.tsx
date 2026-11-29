@@ -1,9 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
   Menu,
   Search,
-  Bell,
   Hash,
   Plus,
   ChevronDown,
@@ -13,13 +12,22 @@ import {
   Sun,
   Moon,
   Users,
-  MessageSquare,
+  Lock,
   Building2,
-  Folder,
+  LayoutGrid,
+  Network,
+  UserPlus,
+  Check,
+  Sliders,
+  Loader2,
+  Shield,
+  Video,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useUIStore } from '@/stores/ui-store';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { authService } from '@/services/auth.service';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,22 +42,215 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
+import {
+  useWorkspaceChannels,
+  useWorkspaceDMs,
+  useWorkspaceGroups,
+} from '@/hooks/use-workspace-data';
+import { usePresenceHeartbeat, isOnline } from '@/hooks/use-presence';
+import { NewDmModal } from '@/pages/messages/new-dm-modal';
+import { CreateGroupModal } from '@/pages/groups/create-group-modal';
+import { GlobalSearchDialog } from '@/components/layout/global-search-dialog';
+import { NotificationsPopover } from '@/components/layout/notifications-popover';
+import { CreateOrganizationModal } from '@/components/modals/create-organization-modal';
+import { CreateWorkspaceModal } from '@/components/modals/create-workspace-modal';
+import { InviteMemberModal } from '@/components/modals/invite-member-modal';
+
+// ─── Create Channel Modal ─────────────────────────────────────────────────────
+
+interface CreateChannelModalProps {
+  open: boolean;
+  onClose: () => void;
+  workspaceId: string;
+  userId: string;
+  onCreated: () => void;
+}
+
+function CreateChannelModal({
+  open,
+  onClose,
+  workspaceId,
+  userId,
+  onCreated,
+}: CreateChannelModalProps) {
+  const [name, setName] = useState('');
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setLoading(true);
+    setError(null);
+
+    const slug = name
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-]/g, '');
+
+    try {
+      // Insert channel
+      const { data: ch, error: chErr } = await supabase
+        .from('channels')
+        .insert({
+          workspace_id: workspaceId,
+          name: name.trim(),
+          slug,
+          is_private: isPrivate,
+          created_by: userId,
+        })
+        .select()
+        .single();
+
+      if (chErr) throw chErr;
+
+      // Add creator as admin
+      const { error: memErr } = await supabase.from('channel_members').insert({
+        channel_id: ch.id,
+        user_id: userId,
+        role: 'admin',
+      });
+
+      if (memErr) throw memErr;
+
+      setName('');
+      setIsPrivate(false);
+      onCreated();
+      onClose();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Failed to create channel';
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xl">
+        <h3 className="text-lg font-semibold mb-1">Create a channel</h3>
+        <p className="text-xs text-muted-foreground mb-4">
+          Channels are where your team communicates. They are best organized around a topic.
+        </p>
+
+        {error && (
+          <div className="mb-4 rounded-md bg-destructive/10 border border-destructive/20 p-3 text-xs text-destructive">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="ch-name" className="text-xs font-medium">Name</label>
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground text-sm">#</span>
+              <Input
+                id="ch-name"
+                placeholder="e.g. plan-launch"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="is-private"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+              className="rounded border-input text-primary focus:ring-primary h-4 w-4"
+            />
+            <label htmlFor="is-private" className="text-xs text-muted-foreground cursor-pointer">
+              Make channel private (only invited members can view)
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={loading}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={loading || !name.trim()}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
+              Create
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ─── Skeleton Helper ─────────────────────────────────────────────────────────
+
+function SidebarSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-1.5 px-2 py-1">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center gap-2 py-1">
+          <Skeleton className="h-4 w-4 rounded shrink-0" />
+          <Skeleton className="h-3 flex-1 rounded" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── AppLayout Component ──────────────────────────────────────────────────────
 
 export function AppLayout() {
+  const { workspaceId } = useParams<{ workspaceId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { workspaceId } = useParams<{ workspaceId: string }>();
+
   const { user, profile } = useAuth();
-  const { currentOrg, currentWorkspace, organizations } = useWorkspace();
+  const { currentOrg, currentWorkspace, organizations, workspaces } = useWorkspace();
   const {
     sidebarCollapsed,
     mobileSidebarOpen,
+    theme,
     toggleMobileSidebar,
     setMobileSidebarOpen,
-    theme,
     setTheme,
   } = useUIStore();
+  const { switchOrg, switchWorkspace, fetchWorkspaces, setSidebarUnreadTotal } = useWorkspaceStore();
+
+  // Presence heartbeat
+  usePresenceHeartbeat();
+
+  // Real data hooks
+  const channelsQuery = useWorkspaceChannels(workspaceId);
+  const dmsQuery = useWorkspaceDMs(workspaceId, user?.id);
+  const groupsQuery = useWorkspaceGroups(workspaceId, user?.id);
+
+  const channels = channelsQuery.data ?? [];
+  const directMessages = dmsQuery.data ?? [];
+  const groups = groupsQuery.data ?? [];
+
+  // Sync total unread into store
+  useEffect(() => {
+    const channelUnread = channels.reduce((s, ch) => s + (ch.unread_count ?? 0), 0);
+    const dmUnread = directMessages.reduce((s, dm) => s + (dm.unread_count ?? 0), 0);
+    setSidebarUnreadTotal(channelUnread + dmUnread);
+  }, [channels, directMessages, setSidebarUnreadTotal]);
+
+  // Modals state
+  const [createChannelOpen, setCreateChannelOpen] = useState(false);
+  const [newDmOpen, setNewDmOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [createOrgOpen, setCreateOrgOpen] = useState(false);
+  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
 
   const handleLogout = async () => {
     try {
@@ -70,31 +271,32 @@ export function AppLayout() {
       .substring(0, 2);
   };
 
-  // Mock channels, DMs, groups data for navigation chrome
-  const channels = [
-    { id: 'general', name: 'general', unread: 2 },
-    { id: 'random', name: 'random', unread: 0 },
-    { id: 'engineering', name: 'engineering', unread: 5 },
-    { id: 'announcements', name: 'announcements', unread: 0 },
-  ];
-
-  const directMessages = [
-    { id: 'dm-1', name: 'Sarah Connor', status: 'online', avatar: '' },
-    { id: 'dm-2', name: 'John Doe', status: 'away', avatar: '' },
-    { id: 'dm-3', name: 'Alex Rivera', status: 'offline', avatar: '' },
-  ];
-
-  const groups = [
-    { id: 'grp-1', name: 'Core Team' },
-    { id: 'grp-2', name: 'Product Launch' },
-  ];
-
   const currentWorkspaceName = currentWorkspace?.name || 'Workspace';
-  const currentOrgName = currentOrg?.name || 'Acme Corp';
+  const currentOrgName = currentOrg?.name || 'Organization';
+
+  const handleSelectOrg = async (orgId: string) => {
+    const targetOrg = organizations.find((o) => o.id === orgId);
+    if (!targetOrg) return;
+    switchOrg(targetOrg);
+    const orgWs = await fetchWorkspaces(targetOrg.id);
+    if (orgWs && orgWs.length > 0) {
+      switchWorkspace(orgWs[0]);
+      navigate(`/w/${orgWs[0].id}`);
+    } else {
+      navigate('/');
+    }
+  };
+
+  const handleSelectWorkspace = (wsId: string) => {
+    const targetWs = workspaces.find((w) => w.id === wsId);
+    if (!targetWs) return;
+    switchWorkspace(targetWs);
+    navigate(`/w/${targetWs.id}`);
+  };
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
-      {/* Org switcher */}
+      {/* Org / Workspace switcher */}
       <div className="p-3 border-b border-sidebar-border">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -114,139 +316,297 @@ export function AppLayout() {
               <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-64" align="start">
-            <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
+          <DropdownMenuContent className="w-72" align="start">
+            {/* Organizations list */}
+            <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
               Organizations
             </div>
-            {organizations.length > 0 ? (
-              organizations.map((org) => (
-                <DropdownMenuItem key={org.id} onSelect={() => navigate(`/w/${workspaceId}`)}>
-                  <Building2 className="h-4 w-4 mr-2" />
-                  <span className="truncate">{org.name}</span>
+            {organizations.map((org) => {
+              const isSelected = org.id === currentOrg?.id;
+              return (
+                <DropdownMenuItem
+                  key={org.id}
+                  onSelect={() => handleSelectOrg(org.id)}
+                  className="flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2 truncate">
+                    <Building2 className="h-4 w-4 shrink-0 opacity-70" />
+                    <span className="truncate">{org.name}</span>
+                  </div>
+                  {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
                 </DropdownMenuItem>
-              ))
-            ) : (
-              <DropdownMenuItem onSelect={() => {}}>
-                <Building2 className="h-4 w-4 mr-2" />
-                <span>{currentOrgName}</span>
-              </DropdownMenuItem>
-            )}
+              );
+            })}
+
+            <DropdownMenuItem onSelect={() => setCreateOrgOpen(true)} className="text-primary font-medium">
+              <Plus className="h-4 w-4 mr-2" />
+              <span>Create Organization</span>
+            </DropdownMenuItem>
+
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => navigate('/admin')}>
+
+            {/* Workspaces list */}
+            <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+              Workspaces in {currentOrgName}
+            </div>
+            {workspaces.map((ws) => {
+              const isSelected = ws.id === currentWorkspace?.id;
+              return (
+                <DropdownMenuItem
+                  key={ws.id}
+                  onSelect={() => handleSelectWorkspace(ws.id)}
+                  className="flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2 truncate">
+                    <LayoutGrid className="h-4 w-4 shrink-0 opacity-70" />
+                    <span className="truncate">{ws.name}</span>
+                  </div>
+                  {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+                </DropdownMenuItem>
+              );
+            })}
+
+            <DropdownMenuItem onSelect={() => setCreateWorkspaceOpen(true)} className="text-primary font-medium">
+              <Plus className="h-4 w-4 mr-2" />
+              <span>Create Workspace</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator />
+
+            {/* Management links */}
+            <DropdownMenuItem onSelect={() => setInviteModalOpen(true)}>
+              <UserPlus className="h-4 w-4 mr-2 text-primary" />
+              <span>Invite Members</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/organization`)}
+            >
+              <Sliders className="h-4 w-4 mr-2" />
+              <span>Organization Settings</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/workspace`)}
+            >
               <Settings className="h-4 w-4 mr-2" />
-              <span>Admin Center</span>
+              <span>Workspace Settings</span>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/departments`)}
+            >
+              <Network className="h-4 w-4 mr-2" />
+              <span>Departments</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
 
-      {/* Navigation items */}
-      <ScrollArea className="flex-1 px-3 py-2 space-y-4">
-        {/* Channels Section */}
-        <div>
-          <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
-            <span>Channels</span>
-            <Button variant="ghost" size="icon" className="h-5 w-5 hover:bg-sidebar-accent">
-              <Plus className="h-3 w-3" />
-            </Button>
+      {/* Nav items */}
+      <ScrollArea className="flex-1 px-3 py-2">
+        <div className="space-y-4">
+          <div className="space-y-0.5">
+            <Link
+              to={`/w/${workspaceId || 'default'}`}
+              className={cn(
+                'flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
+                location.pathname === `/w/${workspaceId}`
+                  ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                  : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+              )}
+            >
+              <LayoutDashboard className="h-4 w-4 shrink-0 opacity-70" />
+              <span>Home</span>
+            </Link>
+            <Link
+              to={`/w/${workspaceId || 'default'}/meetings`}
+              className={cn(
+                'flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
+                location.pathname.includes('/meetings')
+                  ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                  : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+              )}
+            >
+              <Video className="h-4 w-4 shrink-0 opacity-70" />
+              <span>Meetings & Calls</span>
+            </Link>
           </div>
-          <div className="mt-1 space-y-0.5">
-            {channels.map((ch) => {
-              const active = location.pathname.includes(`/channels/${ch.id}`);
-              return (
-                <Link
-                  key={ch.id}
-                  to={`/w/${workspaceId || 'default'}/channels/${ch.id}`}
-                  className={cn(
-                    'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
-                    active
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
-                      : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
-                  )}
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    <Hash className="h-4 w-4 shrink-0 opacity-70" />
-                    <span className="truncate">{ch.name}</span>
-                  </div>
-                  {ch.unread > 0 && (
-                    <Badge variant="default" className="h-4 px-1 text-[10px]">
-                      {ch.unread}
-                    </Badge>
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
 
-        {/* Direct Messages Section */}
-        <div className="pt-2">
-          <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
-            <span>Direct Messages</span>
-            <Button variant="ghost" size="icon" className="h-5 w-5 hover:bg-sidebar-accent">
-              <Plus className="h-3 w-3" />
-            </Button>
-          </div>
-          <div className="mt-1 space-y-0.5">
-            {directMessages.map((dm) => {
-              const active = location.pathname.includes(`/messages/${dm.id}`);
-              return (
-                <Link
-                  key={dm.id}
-                  to={`/w/${workspaceId || 'default'}/messages/${dm.id}`}
-                  className={cn(
-                    'flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
-                    active
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
-                      : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
-                  )}
-                >
-                  <div className="relative">
-                    <Avatar className="h-5 w-5">
-                      <AvatarImage src={dm.avatar} />
-                      <AvatarFallback className="text-[9px]">{getInitials(dm.name)}</AvatarFallback>
-                    </Avatar>
-                    <span
-                      className={cn(
-                        'absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-sidebar',
-                        dm.status === 'online'
-                          ? 'bg-emerald-500'
-                          : dm.status === 'away'
-                          ? 'bg-amber-500'
-                          : 'bg-slate-400'
-                      )}
-                    />
-                  </div>
-                  <span className="truncate">{dm.name}</span>
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Groups Section */}
-        <div className="pt-2">
-          <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
-            <span>Groups</span>
-            <Button variant="ghost" size="icon" className="h-5 w-5 hover:bg-sidebar-accent">
-              <Plus className="h-3 w-3" />
-            </Button>
-          </div>
-          <div className="mt-1 space-y-0.5">
-            {groups.map((grp) => (
-              <div
-                key={grp.id}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground cursor-pointer"
+          {/* ── Channels ── */}
+          <div>
+            <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
+              <span>Channels</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 hover:bg-sidebar-accent"
+                onClick={() => setCreateChannelOpen(true)}
+                title="Create channel"
               >
-                <Users className="h-4 w-4 shrink-0 opacity-70" />
-                <span className="truncate">{grp.name}</span>
+                <Plus className="h-3 w-3" />
+              </Button>
+            </div>
+
+            {channelsQuery.isLoading ? (
+              <SidebarSkeleton rows={4} />
+            ) : channels.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-muted-foreground">No channels yet</p>
+            ) : (
+              <div className="mt-1 space-y-0.5">
+                {channels.map((ch) => {
+                  const active = location.pathname.includes(`/channels/${ch.id}`);
+                  return (
+                    <Link
+                      key={ch.id}
+                      to={`/w/${workspaceId || 'default'}/channels/${ch.id}`}
+                      className={cn(
+                        'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
+                        active
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                      )}
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        {ch.is_private ? (
+                          <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                        ) : (
+                          <Hash className="h-4 w-4 shrink-0 opacity-70" />
+                        )}
+                        <span className="truncate">{ch.name}</span>
+                      </div>
+                      {ch.unread_count > 0 && (
+                        <Badge variant="default" className="h-4 px-1 text-[10px] shrink-0">
+                          {ch.unread_count > 99 ? '99+' : ch.unread_count}
+                        </Badge>
+                      )}
+                    </Link>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
+
+          {/* ── Direct Messages ── */}
+          <div>
+            <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
+              <span>Direct Messages</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 hover:bg-sidebar-accent"
+                onClick={() => setNewDmOpen(true)}
+                title="New direct message"
+              >
+                <Plus className="h-3 w-3" />
+              </Button>
+            </div>
+
+            {dmsQuery.isLoading ? (
+              <SidebarSkeleton rows={3} />
+            ) : directMessages.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-muted-foreground">No direct messages</p>
+            ) : (
+              <div className="mt-1 space-y-0.5">
+                {directMessages.map((dm) => {
+                  const active = location.pathname.includes(`/messages/${dm.id}`);
+                  const online = dm.other_user
+                    ? isOnline(dm.other_user.last_seen_at, dm.other_user.presence_status)
+                    : false;
+                  const presenceStatus = dm.other_user?.presence_status;
+                  const statusColor = online
+                    ? 'bg-emerald-500'
+                    : presenceStatus === 'away'
+                    ? 'bg-amber-500'
+                    : presenceStatus === 'dnd'
+                    ? 'bg-rose-500'
+                    : 'bg-slate-400';
+
+                  return (
+                    <Link
+                      key={dm.id}
+                      to={`/w/${workspaceId || 'default'}/messages/${dm.id}`}
+                      className={cn(
+                        'flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
+                        active
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                      )}
+                    >
+                      <div className="relative shrink-0">
+                        <Avatar className="h-5 w-5">
+                          <AvatarImage src={dm.other_user?.avatar_url ?? ''} />
+                          <AvatarFallback className="text-[9px]">
+                            {getInitials(dm.display_name)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span
+                          className={cn(
+                            'absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-sidebar',
+                            statusColor
+                          )}
+                        />
+                      </div>
+                      <span className="truncate flex-1">{dm.display_name}</span>
+                      {dm.unread_count > 0 && (
+                        <Badge variant="default" className="h-4 px-1 text-[10px] shrink-0">
+                          {dm.unread_count > 99 ? '99+' : dm.unread_count}
+                        </Badge>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* ── Groups ── */}
+          <div>
+            <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase">
+              <span>Groups</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 hover:bg-sidebar-accent"
+                onClick={() => setCreateGroupOpen(true)}
+                title="Create group"
+              >
+                <Plus className="h-3 w-3" />
+              </Button>
+            </div>
+
+            {groupsQuery.isLoading ? (
+              <SidebarSkeleton rows={2} />
+            ) : groups.length === 0 ? (
+              <p className="px-2.5 py-2 text-xs text-muted-foreground">No groups yet</p>
+            ) : (
+              <div className="mt-1 space-y-0.5">
+                {groups.map((grp) => {
+                  const active = location.pathname.includes(`/groups/${grp.id}`);
+                  return (
+                    <Link
+                      key={grp.id}
+                      to={`/w/${workspaceId || 'default'}/groups/${grp.id}`}
+                      className={cn(
+                        'flex items-center gap-2 px-2.5 py-1.5 rounded-md text-sm font-medium transition-colors',
+                        active
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground font-semibold'
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground'
+                      )}
+                    >
+                      <Users className="h-4 w-4 shrink-0 opacity-70" />
+                      <span className="truncate">{grp.name}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
         </div>
       </ScrollArea>
 
-      {/* Current User Card at bottom */}
+      {/* Current user card */}
       <div className="p-3 border-t border-sidebar-border bg-sidebar/50">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -281,6 +641,14 @@ export function AppLayout() {
               <UserIcon className="h-4 w-4 mr-2" />
               <span>Edit Profile</span>
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/organization`)}>
+              <Building2 className="h-4 w-4 mr-2" />
+              <span>Org Settings</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/departments`)}>
+              <Network className="h-4 w-4 mr-2" />
+              <span>Departments</span>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
               {theme === 'dark' ? <Sun className="h-4 w-4 mr-2" /> : <Moon className="h-4 w-4 mr-2" />}
               <span>Toggle Theme</span>
@@ -298,6 +666,48 @@ export function AppLayout() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
+      {/* Create Channel & New DM Modals */}
+      {user && workspaceId && (
+        <>
+          <CreateChannelModal
+            open={createChannelOpen}
+            onClose={() => setCreateChannelOpen(false)}
+            workspaceId={workspaceId}
+            userId={user.id}
+            onCreated={() => {
+              channelsQuery.refetch();
+            }}
+          />
+          <NewDmModal open={newDmOpen} onOpenChange={setNewDmOpen} />
+          <CreateGroupModal open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
+          <GlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
+        </>
+      )}
+
+      {/* Org, Workspace, and Invite Modals */}
+      <CreateOrganizationModal
+        open={createOrgOpen}
+        onClose={() => setCreateOrgOpen(false)}
+      />
+
+      {currentOrg && (
+        <>
+          <CreateWorkspaceModal
+            open={createWorkspaceOpen}
+            onClose={() => setCreateWorkspaceOpen(false)}
+            orgId={currentOrg.id}
+          />
+          <InviteMemberModal
+            open={inviteModalOpen}
+            onClose={() => setInviteModalOpen(false)}
+            orgId={currentOrg.id}
+            orgName={currentOrg.name}
+            workspaces={workspaces}
+            currentWorkspaceId={workspaceId}
+          />
+        </>
+      )}
+
       {/* Desktop sidebar */}
       <aside
         className={cn(
@@ -308,7 +718,7 @@ export function AppLayout() {
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile drawer / sheet */}
+      {/* Mobile drawer */}
       <Sheet open={mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
         <SheetContent side="left" className="p-0 w-72">
           <SheetHeader className="sr-only">
@@ -320,7 +730,7 @@ export function AppLayout() {
 
       {/* Main app column */}
       <div className="flex flex-col flex-1 overflow-hidden">
-        {/* Top Header h-14 */}
+        {/* Top header */}
         <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-4 shrink-0 z-10">
           <div className="flex items-center gap-3">
             <Button
@@ -338,24 +748,33 @@ export function AppLayout() {
             </div>
           </div>
 
-          {/* Search Bar */}
+          {/* Search */}
           <div className="flex-1 max-w-md mx-4 hidden sm:block">
-            <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="relative w-full text-left"
+            >
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="search"
-                placeholder="Search messages, channels, files... (Ctrl+K)"
-                className="pl-9 h-9 text-xs bg-muted/50 border-input/60 focus:bg-background"
-              />
-            </div>
+              <div className="pl-9 pr-3 h-9 flex items-center text-xs text-muted-foreground rounded-md border border-input/60 bg-muted/50 hover:bg-background transition-colors">
+                Search messages, channels, files... (Ctrl+K)
+              </div>
+            </button>
           </div>
 
-          {/* Header Right Action icons */}
+          {/* Right actions */}
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="relative h-9 w-9">
-              <Bell className="h-4 w-4 text-muted-foreground" />
-              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-destructive" />
+            <Button
+              variant="outline"
+              size="sm"
+              className="hidden sm:flex gap-1.5 h-8 text-xs font-medium"
+              onClick={() => setInviteModalOpen(true)}
+            >
+              <UserPlus className="h-3.5 w-3.5 text-primary" />
+              <span>Invite</span>
             </Button>
+
+            <NotificationsPopover />
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -378,9 +797,17 @@ export function AppLayout() {
                   <UserIcon className="h-4 w-4 mr-2" />
                   <span>Profile</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => navigate('/admin')}>
+                <DropdownMenuItem onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/organization`)}>
+                  <Building2 className="h-4 w-4 mr-2" />
+                  <span>Organization Settings</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/workspace`)}>
                   <Settings className="h-4 w-4 mr-2" />
-                  <span>Admin Settings</span>
+                  <span>Workspace Settings</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate('/admin')}>
+                  <Shield className="h-4 w-4 mr-2" />
+                  <span>Admin Center</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
                   {theme === 'dark' ? <Sun className="h-4 w-4 mr-2" /> : <Moon className="h-4 w-4 mr-2" />}
@@ -396,7 +823,7 @@ export function AppLayout() {
           </div>
         </header>
 
-        {/* Main Content Area */}
+        {/* Main content */}
         <main className="flex-1 overflow-auto bg-background">
           <Outlet />
         </main>

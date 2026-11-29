@@ -1,5 +1,4 @@
-import React from 'react';
-import { createBrowserRouter, Navigate, useParams } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 
 import { AuthLayout } from '@/layouts/auth-layout';
 import { AppLayout } from '@/layouts/app-layout';
@@ -13,55 +12,17 @@ import { ForgotPasswordPage } from '@/pages/auth/forgot-password';
 import { ResetPasswordPage } from '@/pages/auth/reset-password';
 import { DashboardPage } from '@/pages/dashboard';
 import { ProfileSettingsPage } from '@/pages/settings/profile';
+import { OrganizationSettingsPage } from '@/pages/settings/organization-settings';
+import { WorkspaceSettingsPage } from '@/pages/settings/workspace-settings';
+import { DepartmentsPage } from '@/pages/settings/departments-page';
+import { AcceptInvitationPage } from '@/pages/invitations/accept-invitation';
 import { NotFoundPage } from '@/pages/not-found';
-
-function ChannelViewPlaceholder() {
-  const { channelId } = useParams<{ channelId: string }>();
-  return (
-    <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-      <div className="h-12 w-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-3">
-        #
-      </div>
-      <h2 className="text-xl font-bold tracking-tight">#{channelId || 'general'}</h2>
-      <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-        Channel view coming soon. Live messaging and thread conversations will be rendered here.
-      </p>
-    </div>
-  );
-}
-
-function MessagesViewPlaceholder() {
-  const { conversationId } = useParams<{ conversationId: string }>();
-  return (
-    <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-      <div className="h-12 w-12 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-3">
-        @
-      </div>
-      <h2 className="text-xl font-bold tracking-tight">Conversation ({conversationId})</h2>
-      <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-        Messages view coming soon. 1:1 and group direct chats will be rendered here.
-      </p>
-    </div>
-  );
-}
-
-function AdminDashboardPlaceholder() {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Admin Dashboard</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          System overview, metrics, subscription billing, and user management.
-        </p>
-      </div>
-      <div className="rounded-lg border border-border bg-card p-8 text-center">
-        <p className="text-muted-foreground text-sm">
-          Admin Dashboard controls and analytics coming soon.
-        </p>
-      </div>
-    </div>
-  );
-}
+import { ChannelView } from '@/pages/channels/channel-view';
+import { DmView } from '@/pages/messages/dm-view';
+import { GroupView } from '@/pages/groups/group-view';
+import { MeetingsPage } from '@/pages/meetings/meetings-page';
+import { AcceptInvitePage } from '@/pages/auth/accept-invite';
+import { AdminDashboard } from '@/pages/admin/admin-dashboard';
 
 export const router = createBrowserRouter([
   {
@@ -94,6 +55,14 @@ export const router = createBrowserRouter([
     element: <VerifyEmailPage />,
   },
   {
+    path: '/invite/:token',
+    element: <AcceptInvitationPage />,
+  },
+  {
+    path: '/accept-invite',
+    element: <AcceptInvitePage />,
+  },
+  {
     path: '/w/:workspaceId',
     element: <AuthGuard />,
     children: [
@@ -106,15 +75,35 @@ export const router = createBrowserRouter([
           },
           {
             path: 'channels/:channelId',
-            element: <ChannelViewPlaceholder />,
+            element: <ChannelView />,
           },
           {
             path: 'messages/:conversationId',
-            element: <MessagesViewPlaceholder />,
+            element: <DmView />,
+          },
+          {
+            path: 'groups/:groupId',
+            element: <GroupView />,
+          },
+          {
+            path: 'meetings',
+            element: <MeetingsPage />,
           },
           {
             path: 'settings/profile',
             element: <ProfileSettingsPage />,
+          },
+          {
+            path: 'settings/organization',
+            element: <OrganizationSettingsPage />,
+          },
+          {
+            path: 'settings/workspace',
+            element: <WorkspaceSettingsPage />,
+          },
+          {
+            path: 'settings/departments',
+            element: <DepartmentsPage />,
           },
         ],
       },
@@ -129,7 +118,7 @@ export const router = createBrowserRouter([
         children: [
           {
             index: true,
-            element: <AdminDashboardPlaceholder />,
+            element: <AdminDashboard />,
           },
         ],
       },

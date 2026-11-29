@@ -10,9 +10,29 @@ interface DropdownMenuContextType {
 
 const DropdownMenuContext = React.createContext<DropdownMenuContextType | null>(null);
 
-export function DropdownMenu({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = React.useState(false);
+export function DropdownMenu({
+  children,
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  children: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [internalOpen, setInternalOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen: React.Dispatch<React.SetStateAction<boolean>> = React.useCallback(
+    (value) => {
+      const next = typeof value === "function" ? value(open) : value;
+      if (controlledOpen === undefined) {
+        setInternalOpen(next);
+      }
+      onOpenChange?.(next);
+    },
+    [controlledOpen, open, onOpenChange]
+  );
 
   return (
     <DropdownMenuContext.Provider value={{ open, setOpen, triggerRef }}>

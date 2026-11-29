@@ -1,5 +1,6 @@
-import React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { formatDistanceToNow } from 'date-fns';
 import {
   Hash,
   MessageSquare,
@@ -10,46 +11,101 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
+import { useWorkspaceChannels, useWorkspaceDMs } from '@/hooks/use-workspace-data';
+import { supabase } from '@/lib/supabase';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
+interface RecentMessageItem {
+  id: string;
+  content: string;
+  created_at: string;
+  channel_id: string | null;
+  conversation_id: string | null;
+  group_id: string | null;
+  sender: {
+    full_name: string | null;
+  } | null;
+}
 
 export function DashboardPage() {
   const navigate = useNavigate();
   const { workspaceId } = useParams<{ workspaceId: string }>();
   const { profile, user } = useAuth();
 
+  const { data: channels = [] } = useWorkspaceChannels(workspaceId);
+  const { data: dms = [] } = useWorkspaceDMs(workspaceId, user?.id);
+
+  const channelIds = channels.map((c) => c.id);
+  const dmIds = dms.map((d) => d.id);
+
+  const { data: recentActivity = [], isLoading: activityLoading } = useQuery({
+    queryKey: ['dashboard-recent-activity', workspaceId, channelIds.join(','), dmIds.join(',')],
+    enabled: !!workspaceId && (channelIds.length > 0 || dmIds.length > 0),
+    queryFn: async () => {
+      const filters: string[] = [];
+      if (channelIds.length) filters.push(`channel_id.in.(${channelIds.join(',')})`);
+      if (dmIds.length) filters.push(`conversation_id.in.(${dmIds.join(',')})`);
+
+      const { data, error } = await supabase
+        .from('messages')
+        .select('id, content, created_at, channel_id, conversation_id, group_id, sender:profiles!messages_sender_id_fkey(full_name)')
+        .or(filters.join(','))
+        .eq('is_deleted', false)
+        .is('parent_id', null)
+        .order('created_at', { ascending: false })
+        .limit(8);
+
+      if (error) throw error;
+      return (data as unknown as RecentMessageItem[]) || [];
+    },
+  });
+
   const userName = profile?.full_name || user?.email?.split('@')[0] || 'there';
+  const firstChannelId = channels[0]?.id;
+  const firstDmId = dms[0]?.id;
 
   const quickActions = [
     {
-      title: 'New Channel',
-      description: 'Create a dedicated space for your team or project conversations',
+      title: 'Browse Channels',
+      description: 'Jump into team channels for project updates and threaded discussions',
       icon: Hash,
       color: 'bg-blue-500/10 text-blue-600',
-      action: () => navigate(`/w/${workspaceId || 'default'}/channels/general`),
+      action: () =>
+        navigate(
+          firstChannelId
+            ? `/w/${workspaceId}/channels/${firstChannelId}`
+            : `/w/${workspaceId}`
+        ),
     },
     {
-      title: 'Send Message',
-      description: 'Directly chat with teammates with instant presence and read receipts',
+      title: 'Direct Messages',
+      description: 'Chat 1:1 with teammates with instant presence and file sharing',
       icon: MessageSquare,
       color: 'bg-emerald-500/10 text-emerald-600',
-      action: () => navigate(`/w/${workspaceId || 'default'}/messages/dm-1`),
+      action: () =>
+        navigate(
+          firstDmId ? `/w/${workspaceId}/messages/${firstDmId}` : `/w/${workspaceId}`
+        ),
     },
     {
       title: 'Start Meeting',
       description: 'Host an HD video or audio conference with screen sharing',
       icon: Video,
       color: 'bg-purple-500/10 text-purple-600',
-      action: () => navigate(`/w/${workspaceId || 'default'}`),
+      action: () => navigate(`/w/${workspaceId}/meetings`),
     },
     {
       title: 'Invite Members',
-      description: 'Expand your workspace by sending email invites to teammates',
+      description: 'Expand your workspace by sending invites and managing roles',
       icon: UserPlus,
       color: 'bg-amber-500/10 text-amber-600',
-      action: () => navigate(`/w/${workspaceId || 'default'}`),
+      action: () => navigate('/admin'),
     },
   ];
+
+  const channelMap = new Map(channels.map((c) => [c.id, c.name]));
 
   return (
     <div className="p-6 md:p-8 space-y-8 max-w-7xl mx-auto">
@@ -107,24 +163,69 @@ export function DashboardPage() {
       <div className="space-y-4">
         <h2 className="text-lg font-bold tracking-tight text-foreground">Recent Activity</h2>
         <Card className="border-border">
-          <CardContent className="py-12 flex flex-col items-center justify-center text-center">
-            <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-3">
-              <Clock className="h-6 w-6" />
-            </div>
-            <h3 className="text-sm font-semibold text-foreground">No recent activity</h3>
-            <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-              When channels get messages, calls start, or files are shared, they will appear right here in your activity stream.
-            </p>
-            <div className="mt-4">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate(`/w/${workspaceId || 'default'}/channels/general`)}
-              >
-                Jump to #general channel
-              </Button>
-            </div>
-          </CardContent>
+          {activityLoading ? (
+            <CardContent className="p-4 space-y-3">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </CardContent>
+          ) : recentActivity.length === 0 ? (
+            <CardContent className="py-12 flex flex-col items-center justify-center text-center">
+              <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center text-muted-foreground mb-3">
+                <Clock className="h-6 w-6" />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">No recent activity</h3>
+              <p className="text-xs text-muted-foreground mt-1 max-w-sm">
+                When channels get messages, calls start, or files are shared, they will appear right here in your activity stream.
+              </p>
+              {firstChannelId && (
+                <div className="mt-4">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate(`/w/${workspaceId}/channels/${firstChannelId}`)}
+                  >
+                    Jump to #{channels[0]?.name}
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          ) : (
+            <CardContent className="p-0 divide-y divide-border">
+              {recentActivity.map((item) => {
+                const target = item.channel_id
+                  ? `/w/${workspaceId}/channels/${item.channel_id}`
+                  : `/w/${workspaceId}/messages/${item.conversation_id}`;
+                const locationLabel = item.channel_id
+                  ? `#${channelMap.get(item.channel_id) || 'channel'}`
+                  : 'Direct Message';
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(target)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-4 hover:bg-muted/40 transition-colors text-left"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-semibold text-foreground">
+                          {item.sender?.full_name || 'Teammate'}
+                        </span>
+                        <span className="text-muted-foreground">in {locationLabel}</span>
+                      </div>
+                      <p className="text-sm text-muted-foreground truncate mt-0.5">
+                        {item.content}
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground shrink-0">
+                      {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
+                    </span>
+                  </button>
+                );
+              })}
+            </CardContent>
+          )}
         </Card>
       </div>
     </div>

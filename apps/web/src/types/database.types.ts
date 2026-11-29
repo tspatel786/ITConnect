@@ -6,7 +6,7 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
-export interface Database {
+export type Database = {
   public: {
     Tables: {
       profiles: {
@@ -37,6 +37,7 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [];
       };
       organizations: {
         Row: {
@@ -69,6 +70,15 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'organizations_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       org_members: {
         Row: {
@@ -95,6 +105,29 @@ export interface Database {
           joined_at?: string;
           invited_by?: string | null;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'org_members_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'org_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'org_members_invited_by_fkey';
+            columns: ['invited_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       org_settings: {
         Row: {
@@ -104,6 +137,7 @@ export interface Database {
           max_members_per_workspace: number;
           storage_limit_mb: number;
           features_enabled: Json;
+          allow_guest_access: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -114,6 +148,7 @@ export interface Database {
           max_members_per_workspace?: number;
           storage_limit_mb?: number;
           features_enabled?: Json;
+          allow_guest_access?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -124,9 +159,19 @@ export interface Database {
           max_members_per_workspace?: number;
           storage_limit_mb?: number;
           features_enabled?: Json;
+          allow_guest_access?: boolean;
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'org_settings_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: true;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       org_branding: {
         Row: {
@@ -162,6 +207,15 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'org_branding_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: true;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       workspaces: {
         Row: {
@@ -170,8 +224,10 @@ export interface Database {
           name: string;
           slug: string;
           description: string | null;
+          icon_url: string | null;
           created_by: string;
           is_default: boolean;
+          is_archived: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -181,8 +237,10 @@ export interface Database {
           name: string;
           slug: string;
           description?: string | null;
+          icon_url?: string | null;
           created_by: string;
           is_default?: boolean;
+          is_archived?: boolean;
           created_at?: string;
           updated_at?: string;
         };
@@ -192,11 +250,29 @@ export interface Database {
           name?: string;
           slug?: string;
           description?: string | null;
+          icon_url?: string | null;
           created_by?: string;
           is_default?: boolean;
+          is_archived?: boolean;
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'workspaces_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'workspaces_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       workspace_members: {
         Row: {
@@ -223,6 +299,22 @@ export interface Database {
           joined_at?: string;
           last_active_at?: string | null;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'workspace_members_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'workspace_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       departments: {
         Row: {
@@ -249,6 +341,15 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'departments_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       department_members: {
         Row: {
@@ -272,6 +373,22 @@ export interface Database {
           role?: 'head' | 'member';
           joined_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'department_members_department_id_fkey';
+            columns: ['department_id'];
+            isOneToOne: false;
+            referencedRelation: 'departments';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'department_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       channels: {
         Row: {
@@ -280,6 +397,7 @@ export interface Database {
           name: string;
           slug: string;
           description: string | null;
+          topic: string | null;
           is_private: boolean;
           is_archived: boolean;
           created_by: string;
@@ -292,6 +410,7 @@ export interface Database {
           name: string;
           slug: string;
           description?: string | null;
+          topic?: string | null;
           is_private?: boolean;
           is_archived?: boolean;
           created_by: string;
@@ -304,12 +423,29 @@ export interface Database {
           name?: string;
           slug?: string;
           description?: string | null;
+          topic?: string | null;
           is_private?: boolean;
           is_archived?: boolean;
           created_by?: string;
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'channels_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'channels_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       channel_members: {
         Row: {
@@ -325,7 +461,7 @@ export interface Database {
           id?: string;
           channel_id: string;
           user_id: string;
-          role: 'admin' | 'member';
+          role?: 'admin' | 'member';
           joined_at?: string;
           last_read_at?: string | null;
           notifications_enabled?: boolean;
@@ -339,6 +475,22 @@ export interface Database {
           last_read_at?: string | null;
           notifications_enabled?: boolean;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'channel_members_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'channel_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       groups: {
         Row: {
@@ -371,6 +523,22 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'groups_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'groups_created_by_fkey';
+            columns: ['created_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       group_members: {
         Row: {
@@ -385,7 +553,7 @@ export interface Database {
           id?: string;
           group_id: string;
           user_id: string;
-          role: 'admin' | 'member';
+          role?: 'admin' | 'member';
           joined_at?: string;
           last_read_at?: string | null;
         };
@@ -397,6 +565,22 @@ export interface Database {
           joined_at?: string;
           last_read_at?: string | null;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'group_members_group_id_fkey';
+            columns: ['group_id'];
+            isOneToOne: false;
+            referencedRelation: 'groups';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'group_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       direct_conversations: {
         Row: {
@@ -423,6 +607,15 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'direct_conversations_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       direct_conversation_members: {
         Row: {
@@ -446,6 +639,22 @@ export interface Database {
           joined_at?: string;
           last_read_at?: string | null;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'direct_conversation_members_conversation_id_fkey';
+            columns: ['conversation_id'];
+            isOneToOne: false;
+            referencedRelation: 'direct_conversations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'direct_conversation_members_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       messages: {
         Row: {
@@ -471,7 +680,7 @@ export interface Database {
           conversation_id?: string | null;
           sender_id: string;
           content: string;
-          type: 'text' | 'image' | 'file' | 'system' | 'audio' | 'video';
+          type?: 'text' | 'image' | 'file' | 'system' | 'audio' | 'video';
           parent_id?: string | null;
           is_edited?: boolean;
           is_deleted?: boolean;
@@ -496,6 +705,43 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'messages_channel_id_fkey';
+            columns: ['channel_id'];
+            isOneToOne: false;
+            referencedRelation: 'channels';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'messages_group_id_fkey';
+            columns: ['group_id'];
+            isOneToOne: false;
+            referencedRelation: 'groups';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'messages_conversation_id_fkey';
+            columns: ['conversation_id'];
+            isOneToOne: false;
+            referencedRelation: 'direct_conversations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'messages_sender_id_fkey';
+            columns: ['sender_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'messages_parent_id_fkey';
+            columns: ['parent_id'];
+            isOneToOne: false;
+            referencedRelation: 'messages';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       message_reactions: {
         Row: {
@@ -519,6 +765,22 @@ export interface Database {
           emoji?: string;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'message_reactions_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'messages';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'message_reactions_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       message_attachments: {
         Row: {
@@ -551,6 +813,15 @@ export interface Database {
           thumbnail_url?: string | null;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'message_attachments_message_id_fkey';
+            columns: ['message_id'];
+            isOneToOne: false;
+            referencedRelation: 'messages';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       meetings: {
         Row: {
@@ -598,6 +869,22 @@ export interface Database {
           max_participants?: number;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'meetings_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'meetings_host_id_fkey';
+            columns: ['host_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       meeting_participants: {
         Row: {
@@ -630,6 +917,22 @@ export interface Database {
           is_muted?: boolean;
           is_video_off?: boolean;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'meeting_participants_meeting_id_fkey';
+            columns: ['meeting_id'];
+            isOneToOne: false;
+            referencedRelation: 'meetings';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'meeting_participants_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       notifications: {
         Row: {
@@ -640,6 +943,7 @@ export interface Database {
           body: string;
           data: Json | null;
           is_read: boolean;
+          read_at: string | null;
           created_at: string;
         };
         Insert: {
@@ -650,6 +954,7 @@ export interface Database {
           body: string;
           data?: Json | null;
           is_read?: boolean;
+          read_at?: string | null;
           created_at?: string;
         };
         Update: {
@@ -660,8 +965,18 @@ export interface Database {
           body?: string;
           data?: Json | null;
           is_read?: boolean;
+          read_at?: string | null;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'notifications_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       push_subscriptions: {
         Row: {
@@ -688,6 +1003,15 @@ export interface Database {
           device_type?: 'web' | 'android' | 'ios';
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'push_subscriptions_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       plans: {
         Row: {
@@ -702,6 +1026,7 @@ export interface Database {
           max_workspaces: number;
           features: Json;
           is_active: boolean;
+          sort_order: number;
           created_at: string;
           updated_at: string;
         };
@@ -717,6 +1042,7 @@ export interface Database {
           max_workspaces: number;
           features?: Json;
           is_active?: boolean;
+          sort_order?: number;
           created_at?: string;
           updated_at?: string;
         };
@@ -732,9 +1058,11 @@ export interface Database {
           max_workspaces?: number;
           features?: Json;
           is_active?: boolean;
+          sort_order?: number;
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [];
       };
       subscriptions: {
         Row: {
@@ -773,6 +1101,22 @@ export interface Database {
           created_at?: string;
           updated_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'subscriptions_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: true;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'subscriptions_plan_id_fkey';
+            columns: ['plan_id'];
+            isOneToOne: false;
+            referencedRelation: 'plans';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       invitations: {
         Row: {
@@ -811,6 +1155,29 @@ export interface Database {
           expires_at?: string;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'invitations_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'invitations_workspace_id_fkey';
+            columns: ['workspace_id'];
+            isOneToOne: false;
+            referencedRelation: 'workspaces';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'invitations_invited_by_fkey';
+            columns: ['invited_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       user_presence: {
         Row: {
@@ -831,6 +1198,15 @@ export interface Database {
           last_seen_at?: string;
           custom_status?: string | null;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'user_presence_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: true;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
       audit_logs: {
         Row: {
@@ -866,10 +1242,35 @@ export interface Database {
           ip_address?: string | null;
           created_at?: string;
         };
+        Relationships: [
+          {
+            foreignKeyName: 'audit_logs_org_id_fkey';
+            columns: ['org_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'audit_logs_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          }
+        ];
       };
     };
-    Views: Record<string, never>;
-    Functions: Record<string, never>;
-    Enums: Record<string, never>;
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      [_ in never]: never;
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
   };
-}
+};

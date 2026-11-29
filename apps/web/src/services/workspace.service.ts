@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import type { Workspace, WorkspaceUpdate } from '@/types';
+import type { Workspace, WorkspaceUpdate, Profile } from '@/types';
 
 export interface CreateWorkspaceParams {
   orgId: string;
@@ -8,6 +8,16 @@ export interface CreateWorkspaceParams {
   description?: string | null;
   userId: string;
   isDefault?: boolean;
+}
+
+export interface WorkspaceMemberWithProfile {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  role: 'admin' | 'moderator' | 'member' | 'guest';
+  joined_at: string;
+  last_active_at: string | null;
+  profile: Profile;
 }
 
 export const workspaceService = {
@@ -79,6 +89,7 @@ export const workspaceService = {
       .from('workspaces')
       .select('*')
       .eq('org_id', orgId)
+      .eq('is_archived', false)
       .order('created_at', { ascending: true });
 
     if (error) throw error;
@@ -109,5 +120,77 @@ export const workspaceService = {
 
     if (error) throw error;
     return data;
+  },
+
+  async deleteWorkspace(id: string): Promise<void> {
+    const { error } = await supabase.from('workspaces').delete().eq('id', id);
+    if (error) throw error;
+  },
+
+  // Member Management
+  async getWorkspaceMembers(workspaceId: string): Promise<WorkspaceMemberWithProfile[]> {
+    const { data, error } = await supabase
+      .from('workspace_members')
+      .select(`
+        id,
+        workspace_id,
+        user_id,
+        role,
+        joined_at,
+        last_active_at,
+        profile:profiles (*)
+      `)
+      .eq('workspace_id', workspaceId)
+      .order('joined_at', { ascending: true });
+
+    if (error) throw error;
+
+    return (data || []).map((item) => ({
+      id: item.id,
+      workspace_id: item.workspace_id,
+      user_id: item.user_id,
+      role: item.role as 'admin' | 'moderator' | 'member' | 'guest',
+      joined_at: item.joined_at,
+      last_active_at: item.last_active_at,
+      profile: item.profile as unknown as Profile,
+    }));
+  },
+
+  async addWorkspaceMember(
+    workspaceId: string,
+    userId: string,
+    role: 'admin' | 'moderator' | 'member' | 'guest' = 'member'
+  ): Promise<void> {
+    const { error } = await supabase.from('workspace_members').insert({
+      workspace_id: workspaceId,
+      user_id: userId,
+      role,
+    });
+
+    if (error) throw error;
+  },
+
+  async updateWorkspaceMemberRole(
+    workspaceId: string,
+    userId: string,
+    role: 'admin' | 'moderator' | 'member' | 'guest'
+  ): Promise<void> {
+    const { error } = await supabase
+      .from('workspace_members')
+      .update({ role })
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', userId);
+
+    if (error) throw error;
+  },
+
+  async removeWorkspaceMember(workspaceId: string, userId: string): Promise<void> {
+    const { error } = await supabase
+      .from('workspace_members')
+      .delete()
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', userId);
+
+    if (error) throw error;
   },
 };
