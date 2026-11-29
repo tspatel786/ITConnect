@@ -30,6 +30,8 @@ class ProfileService {
     String? statusMessage,
     String? status,
     String? phone,
+    String? username,
+    String? about,
     String? timezone,
   }) async {
     final updates = <String, dynamic>{
@@ -40,6 +42,11 @@ class ProfileService {
     if (statusMessage != null) updates['status_message'] = statusMessage.trim();
     if (status != null) updates['status'] = status;
     if (phone != null) updates['phone'] = phone.trim();
+    if (username != null) {
+      final clean = username.trim().toLowerCase().replaceAll('@', '');
+      updates['username'] = clean.isEmpty ? null : clean;
+    }
+    if (about != null) updates['about'] = about.trim();
     if (timezone != null) updates['timezone'] = timezone;
 
     final response = await _client

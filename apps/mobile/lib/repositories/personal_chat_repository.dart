@@ -85,6 +85,36 @@ class PersonalChatRepository {
     }, onConflict: 'blocker_id,blocked_id');
   }
 
+  Future<void> unblockUser(String blockerId, String blockedId) async {
+    await _client
+        .from('blocks')
+        .delete()
+        .match({'blocker_id': blockerId, 'blocked_id': blockedId});
+  }
+
+  Future<Map<String, bool>> getBlockStatus(String userId, String otherUserId) async {
+    final rows = await _client
+        .from('blocks')
+        .select('blocker_id, blocked_id')
+        .or('and(blocker_id.eq.$userId,blocked_id.eq.$otherUserId),and(blocker_id.eq.$otherUserId,blocked_id.eq.$userId)');
+    final list = List<Map<String, dynamic>>.from(rows);
+    final iBlocked = list.any((r) => r['blocker_id'] == userId && r['blocked_id'] == otherUserId);
+    final theyBlocked = list.any((r) => r['blocker_id'] == otherUserId && r['blocked_id'] == userId);
+    return {'iBlocked': iBlocked, 'theyBlocked': theyBlocked};
+  }
+
+  Future<void> reportUser({
+    required String reporterId,
+    required String reportedUserId,
+    required String reason,
+  }) async {
+    await _client.from('reports').insert({
+      'reporter_id': reporterId,
+      'reported_user_id': reportedUserId,
+      'reason': reason,
+    });
+  }
+
   Future<void> registerDeviceToken(String userId, String token, String platform) async {
     await _client.from('device_tokens').upsert({
       'user_id': userId,

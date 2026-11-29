@@ -1,4 +1,5 @@
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useUIStore } from '@/stores/ui-store';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { authService } from '@/services/auth.service';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -33,6 +35,18 @@ export function AdminLayout() {
   const location = useLocation();
   const { user, profile } = useAuth();
   const { theme, setTheme } = useUIStore();
+  const { currentOrg, currentWorkspace, workspaces, organizations, fetchOrganizations, setCurrentOrg } =
+    useWorkspaceStore();
+
+  useEffect(() => {
+    if (user?.id) {
+      void fetchOrganizations(user.id).then((orgs) => {
+        if (orgs && orgs.length > 0 && !useWorkspaceStore.getState().currentOrg) {
+          setCurrentOrg(orgs[0]);
+        }
+      });
+    }
+  }, [user?.id, fetchOrganizations, setCurrentOrg]);
 
   const handleLogout = async () => {
     try {
@@ -74,7 +88,9 @@ export function AdminLayout() {
               IT
             </div>
             <div>
-              <div className="text-sm font-bold tracking-tight">ITConnect</div>
+              <div className="text-sm font-bold tracking-tight truncate max-w-[140px]">
+                {currentOrg?.name || 'ITConnect'}
+              </div>
               <div className="text-[10px] text-indigo-400 font-semibold uppercase tracking-wider">
                 Admin Console
               </div>
@@ -87,7 +103,10 @@ export function AdminLayout() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/w/default')}
+            onClick={() => {
+              const wsId = currentWorkspace?.id || workspaces[0]?.id || 'default';
+              navigate(`/w/${wsId}`);
+            }}
             className="w-full justify-start text-xs text-slate-300 hover:text-white hover:bg-slate-800"
           >
             <ArrowLeft className="h-3.5 w-3.5 mr-2" />

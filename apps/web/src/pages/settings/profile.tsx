@@ -1,16 +1,19 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Loader2, Camera, Check } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Loader2, Camera, Check, AtSign, Phone, Info, Shield, Lock, Ban, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
 import { authService } from '@/services/auth.service';
+import { personalChatService } from '@/services/personal-chat.service';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
 import {
   Form,
   FormField,
@@ -23,7 +26,16 @@ import {
 
 const profileSchema = z.object({
   fullName: z.string().min(2, 'Name must be at least 2 characters'),
+  username: z
+    .string()
+    .min(3, 'Username must be at least 3 characters')
+    .max(25, 'Username must be at most 25 characters')
+    .regex(/^[a-zA-Z0-9_]+$/, 'Only letters, numbers, and underscores are allowed')
+    .or(z.literal(''))
+    .optional(),
+  about: z.string().max(160, 'About message must be at most 160 characters').optional(),
   statusMessage: z.string().max(100, 'Status message too long').optional(),
+  phone: z.string().max(20, 'Invalid phone number').optional(),
   avatarUrl: z.string().url('Invalid URL').or(z.literal('')).optional(),
 });
 
@@ -31,13 +43,35 @@ type ProfileFormValues = z.infer<typeof profileSchema>;
 
 export function ProfileSettingsPage() {
   const { user, profile, setProfile } = useAuth();
+  const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
+
+  const { data: blockedUsers = [], refetch: refetchBlocked } = useQuery({
+    queryKey: ['blocked-users', user?.id],
+    enabled: !!user?.id,
+    queryFn: () => personalChatService.getBlockedUsers(user!.id),
+  });
+
+  const handleUnblock = async (blockedId: string, name: string) => {
+    if (!user?.id) return;
+    try {
+      await personalChatService.unblockUser(user.id, blockedId);
+      toast.success(`Unblocked ${name}`);
+      void refetchBlocked();
+      void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to unblock');
+    }
+  };
 
   const form = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: {
       fullName: '',
+      username: '',
+      about: '',
       statusMessage: '',
+      phone: '',
       avatarUrl: '',
     },
   });
@@ -46,7 +80,10 @@ export function ProfileSettingsPage() {
     if (profile) {
       form.reset({
         fullName: profile.full_name || '',
+        username: profile.username || '',
+        about: profile.about || '',
         statusMessage: profile.status_message || '',
+        phone: profile.phone || '',
         avatarUrl: profile.avatar_url || '',
       });
     }
@@ -56,19 +93,27 @@ export function ProfileSettingsPage() {
     if (!user) return;
     setIsSaving(true);
     try {
+      const cleanUsername = values.username?.trim().toLowerCase() || null;
       const updated = await authService.updateProfile(user.id, {
-        full_name: values.fullName,
-        status_message: values.statusMessage || null,
-        avatar_url: values.avatarUrl || null,
+        full_name: values.fullName.trim(),
+        username: cleanUsername,
+        about: values.about?.trim() || null,
+        status_message: values.statusMessage?.trim() || null,
+        phone: values.phone?.trim() || null,
+        avatar_url: values.avatarUrl?.trim() || null,
       });
 
       if (updated) {
         setProfile(updated);
       }
-      toast.success('Profile updated successfully');
+      toast.success('Profile and username updated successfully');
     } catch (error: unknown) {
       const err = error as Error;
-      toast.error(err?.message || 'Failed to update profile');
+      if (err?.message?.includes('duplicate key') || err?.message?.includes('profiles_username')) {
+        toast.error('This @username is already taken. Please choose another one.');
+      } else {
+        toast.error(err?.message || 'Failed to update profile');
+      }
     } finally {
       setIsSaving(false);
     }
@@ -89,7 +134,7 @@ export function ProfileSettingsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Account Profile</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Manage how your identity and status appear to teammates across workspaces
+          Manage your @username, personal status, and identity across ITConnect
         </p>
       </div>
 
@@ -97,7 +142,7 @@ export function ProfileSettingsPage() {
         <CardHeader>
           <CardTitle className="text-lg">Personal Information</CardTitle>
           <CardDescription>
-            Update your public profile photo, full name, and daily status message
+            Just like WhatsApp, your @username and phone let friends and colleagues message you directly.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -145,44 +190,121 @@ export function ProfileSettingsPage() {
 
               {/* Form fields */}
               <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="fullName"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Full Name</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Your full name" disabled={isSaving} {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {/* Username Field */}
+                  <FormField
+                    control={form.control}
+                    name="username"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="flex items-center gap-1.5">
+                          <AtSign className="h-3.5 w-3.5 text-primary" />
+                          <span>Username</span>
+                        </FormLabel>
+                        <FormControl>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-3 text-muted-foreground font-semibold text-sm">@</span>
+                            <Input
+                              placeholder="username"
+                              disabled={isSaving}
+                              className="pl-8 font-mono lowercase"
+                              {...field}
+                              onChange={(e) => field.onChange(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
+                            />
+                          </div>
+                        </FormControl>
+                        <FormDescription className="text-[11px]">
+                          Your unique handle for WhatsApp-style direct chats (letters, numbers, underscore).
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <FormLabel>Email Address</FormLabel>
+                    <Input value={user?.email || ''} disabled className="bg-muted/50" />
+                    <p className="text-[11px] text-muted-foreground">
+                      Verified email used for login & OTP authentication.
+                    </p>
+                  </div>
+
+                  {/* Phone Field */}
+                  <FormField
+                    control={form.control}
+                    name="phone"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="flex items-center gap-1.5">
+                          <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                          <span>Mobile Number (Optional)</span>
+                        </FormLabel>
+                        <FormControl>
+                          <Input placeholder="+91 98765 43210" disabled={isSaving} {...field} />
+                        </FormControl>
+                        <FormDescription className="text-[11px]">
+                          Used for contact discovery and WhatsApp parity sync.
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* WhatsApp Style About / Bio */}
                 <FormField
                   control={form.control}
-                  name="fullName"
+                  name="about"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Full name</FormLabel>
+                      <FormLabel>About (Bio)</FormLabel>
                       <FormControl>
-                        <Input placeholder="Your full name" disabled={isSaving} {...field} />
+                        <Input
+                          placeholder="Hey there! I am using ITConnect."
+                          disabled={isSaving}
+                          {...field}
+                        />
                       </FormControl>
+                      <FormDescription className="text-[11px]">
+                        Visible on your contact card like WhatsApp status / about.
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-
-                <div className="space-y-2">
-                  <FormLabel>Email Address</FormLabel>
-                  <Input value={user?.email || ''} disabled className="bg-muted/50" />
-                  <p className="text-xs text-muted-foreground">
-                    Your email address is managed through your organization administrator.
-                  </p>
-                </div>
 
                 <FormField
                   control={form.control}
                   name="statusMessage"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Status Message</FormLabel>
+                      <FormLabel>Work Status Message</FormLabel>
                       <FormControl>
                         <Textarea
-                          placeholder="What are you working on today? (e.g., In deep work / In meetings)"
+                          placeholder="What are you working on today? (e.g., In deep work / Available for calls)"
                           disabled={isSaving}
-                          className="min-h-[80px]"
+                          className="min-h-[70px]"
                           {...field}
                         />
                       </FormControl>
-                      <FormDescription>
-                        This appears alongside your name in channel lists and chat headers.
+                      <FormDescription className="text-[11px]">
+                        Shown in company channel rosters and team member lists.
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -202,9 +324,6 @@ export function ProfileSettingsPage() {
                           {...field}
                         />
                       </FormControl>
-                      <FormDescription>
-                        Optional direct link to an image host.
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -228,6 +347,88 @@ export function ProfileSettingsPage() {
               </div>
             </form>
           </Form>
+        </CardContent>
+      </Card>
+
+      {/* WhatsApp Style Privacy & Security Card */}
+      <Card className="border-border shadow-xs">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div className="space-y-1">
+              <CardTitle className="text-lg flex items-center gap-2">
+                <Shield className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <span>Privacy & Security</span>
+              </CardTitle>
+              <CardDescription>
+                Manage your blocked contacts, safety controls, and end-to-end encryption.
+              </CardDescription>
+            </div>
+            <Badge variant="outline" className="text-emerald-700 bg-emerald-500/10 border-emerald-500/30 gap-1.5 py-1">
+              <Lock className="h-3 w-3" />
+              <span>E2E Active</span>
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="rounded-lg bg-muted/50 p-4 border border-border/60 flex items-start gap-3">
+            <Lock className="h-5 w-5 text-emerald-600 mt-0.5 shrink-0" />
+            <div className="space-y-1 text-xs">
+              <p className="font-semibold text-foreground">End-to-End Encryption</p>
+              <p className="text-muted-foreground leading-relaxed">
+                Messages, audio recordings, and media shared in personal 1:1 chats are protected with end-to-end encryption. No outside third party or ITConnect administrator can access them.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-semibold flex items-center gap-1.5">
+                  <Ban className="h-4 w-4 text-destructive" />
+                  <span>Blocked Contacts ({blockedUsers.length})</span>
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Blocked contacts cannot call you or send you personal messages.
+                </p>
+              </div>
+            </div>
+
+            {blockedUsers.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                <UserX className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
+                No contacts are currently blocked.
+              </div>
+            ) : (
+              <div className="divide-y divide-border border border-border rounded-lg overflow-hidden">
+                {blockedUsers.map((u) => (
+                  <div key={u.id} className="p-3 bg-card flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar className="h-9 w-9">
+                        <AvatarImage src={u.avatar_url || ''} />
+                        <AvatarFallback className="text-xs font-semibold">
+                          {(u.full_name || 'U').substring(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate text-foreground">{u.full_name}</p>
+                        <p className="text-xs text-muted-foreground font-mono">
+                          {u.username ? `@${u.username}` : u.phone || 'No handle'}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive shrink-0"
+                      onClick={() => void handleUnblock(u.id, u.full_name || 'Contact')}
+                    >
+                      Unblock
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </CardContent>
       </Card>
     </div>

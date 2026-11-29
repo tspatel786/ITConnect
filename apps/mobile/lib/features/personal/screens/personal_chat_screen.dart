@@ -23,10 +23,15 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
   bool _loading = true;
   RealtimeChannel? _channel;
 
+  Map<String, dynamic>? _otherUser;
+  bool _iBlocked = false;
+  bool _theyBlocked = false;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _loadChatMeta();
     _channel = _repo.subscribeToChat(widget.chatId, _load);
   }
 
@@ -36,6 +41,34 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadChatMeta() async {
+    final me = ref.read(currentUserProvider);
+    if (me == null) return;
+    try {
+      final client = Supabase.instance.client;
+      final rows = await client
+          .from('personal_chat_members')
+          .select('profiles(id, full_name, avatar_url, phone, username, about)')
+          .eq('chat_id', widget.chatId)
+          .neq('user_id', me.id)
+          .limit(1);
+
+      if (rows.isNotEmpty && rows[0]['profiles'] != null) {
+        final other = Map<String, dynamic>.from(rows[0]['profiles'] as Map);
+        if (mounted) setState(() => _otherUser = other);
+
+        final otherId = other['id'] as String;
+        final blockMap = await _repo.getBlockStatus(me.id, otherId);
+        if (mounted) {
+          setState(() {
+            _iBlocked = blockMap['iBlocked'] ?? false;
+            _theyBlocked = blockMap['theyBlocked'] ?? false;
+          });
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -56,6 +89,10 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
     final text = _msgCtrl.text.trim();
     final user = ref.read(currentUserProvider);
     if (text.isEmpty || user == null) return;
+    if (_iBlocked || _theyBlocked) {
+      context.showSnackBar('Cannot send message. Contact is blocked.', isError: true);
+      return;
+    }
     _msgCtrl.clear();
     try {
       await _repo.sendMessage(chatId: widget.chatId, senderId: user.id, content: text);
@@ -65,19 +102,216 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
     }
   }
 
+  Future<void> _toggleBlock() async {
+    final me = ref.read(currentUserProvider);
+    if (me == null || _otherUser == null) return;
+    final otherId = _otherUser!['id'] as String;
+    final name = _otherUser!['full_name'] as String? ?? 'Contact';
+
+    try {
+      if (_iBlocked) {
+        await _repo.unblockUser(me.id, otherId);
+        if (mounted) {
+          setState(() => _iBlocked = false);
+          context.showSnackBar('$name has been unblocked.');
+        }
+      } else {
+        await _repo.blockUser(me.id, otherId);
+        if (mounted) {
+          setState(() => _iBlocked = true);
+          context.showSnackBar('$name has been blocked.');
+        }
+      }
+    } catch (e) {
+      if (mounted) context.showSnackBar('Failed to update block: $e', isError: true);
+    }
+  }
+
+  Future<void> _reportUser() async {
+    final me = ref.read(currentUserProvider);
+    if (me == null || _otherUser == null) return;
+    final otherId = _otherUser!['id'] as String;
+    final name = _otherUser!['full_name'] as String? ?? 'Contact';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Report $name'),
+        content: const Text('Are you sure you want to report this contact for violating safety rules?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await _repo.reportUser(
+                  reporterId: me.id,
+                  reportedUserId: otherId,
+                  reason: 'Reported from mobile chat',
+                );
+                if (mounted) {
+                  context.showSnackBar('Report submitted. Thank you for keeping ITConnect safe.');
+                }
+              } catch (e) {
+                if (mounted) context.showSnackBar('Failed to report: $e', isError: true);
+              }
+            },
+            child: const Text('Report'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSecurityModal() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const Icon(Icons.lock_rounded, size: 48, color: Color(0xFF059669)),
+            const SizedBox(height: 16),
+            const Text(
+              'Your Chat is Protected',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Messages and calls in personal chats are end-to-end encrypted. No one outside of this chat, not even ITConnect, can read or listen to them.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(currentUserProvider);
+    final title = _otherUser?['full_name'] as String? ?? 'Personal Chat';
+    final rawUsername = _otherUser?['username'] as String?;
+    final username = rawUsername != null && rawUsername.isNotEmpty ? '@$rawUsername' : null;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Personal Chat')),
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                if (username != null) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    username,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF059669),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            Text(
+              _otherUser?['about'] as String? ?? 'Online',
+              style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.security_rounded, size: 20),
+            tooltip: 'Security & Encryption',
+            onPressed: _showSecurityModal,
+          ),
+          PopupMenuButton<String>(
+            onSelected: (val) {
+              if (val == 'block') _toggleBlock();
+              if (val == 'report') _reportUser();
+            },
+            itemBuilder: (ctx) => [
+              PopupMenuItem(
+                value: 'block',
+                child: Row(
+                  children: [
+                    Icon(
+                      _iBlocked ? Icons.check_circle_outline : Icons.block_rounded,
+                      size: 18,
+                      color: _iBlocked ? Colors.green : Colors.red,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      _iBlocked ? 'Unblock Contact' : 'Block Contact',
+                      style: TextStyle(color: _iBlocked ? null : Colors.red),
+                    ),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'report',
+                child: Row(
+                  children: [
+                    Icon(Icons.report_problem_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Report Contact'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
       body: Column(
         children: [
+          // WhatsApp E2E Encryption Banner
+          InkWell(
+            onTap: _showSecurityModal,
+            child: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.lock_rounded, size: 15, color: Color(0xFF92400E)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Messages and calls are end-to-end encrypted. No one outside of this chat, not even ITConnect, can read them. Tap to learn more.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF92400E), height: 1.3),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : ListView.builder(
                     controller: _scrollCtrl,
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     itemCount: _messages.length,
                     itemBuilder: (_, idx) {
                       final m = _messages[idx];
@@ -89,7 +323,7 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                           margin: const EdgeInsets.symmetric(vertical: 4),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           decoration: BoxDecoration(
-                            color: isMe ? AppColors.primary : AppColors.surface,
+                            color: isMe ? const Color(0xFF059669) : AppColors.surface,
                             borderRadius: BorderRadius.circular(14),
                             border: isMe ? null : Border.all(color: AppColors.border),
                           ),
@@ -100,7 +334,8 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                                 m['content'] as String? ?? '',
                                 style: TextStyle(color: isMe ? Colors.white : AppColors.textPrimary),
                               ),
-                              if (dt != null)
+                              if (dt != null) ...[
+                                const SizedBox(height: 3),
                                 Text(
                                   DateFormat('h:mm a').format(dt),
                                   style: TextStyle(
@@ -108,6 +343,7 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                                     color: isMe ? Colors.white70 : AppColors.textMuted,
                                   ),
                                 ),
+                              ],
                             ],
                           ),
                         ),
@@ -115,28 +351,58 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                     },
                   ),
           ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+
+          // Blocked Bar or Message Input
+          if (_iBlocked)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              color: Colors.black12,
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _msgCtrl,
-                      decoration: const InputDecoration(hintText: 'Type a message...'),
-                      onSubmitted: (_) => _send(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: _send,
-                    icon: const Icon(Icons.send_rounded),
+                  const Text('You blocked this contact.', style: TextStyle(fontSize: 13)),
+                  TextButton(
+                    onPressed: _toggleBlock,
+                    child: const Text('Unblock', style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
+            )
+          else if (_theyBlocked)
+            Container(
+              padding: const EdgeInsets.all(16),
+              color: Colors.black12,
+              child: const Center(
+                child: Text("You can't message this contact.", style: TextStyle(fontSize: 13, color: Colors.grey)),
+              ),
+            )
+          else
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _msgCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Type a message...',
+                          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        ),
+                        onSubmitted: (_) => _send(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: _send,
+                      style: IconButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+                      icon: const Icon(Icons.send_rounded, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );

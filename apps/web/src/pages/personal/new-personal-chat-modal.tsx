@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, MessageCirclePlus, Loader2, Phone, AtSign } from 'lucide-react';
+import { Search, MessageCirclePlus, Loader2, Phone, AtSign, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
 import { personalChatService } from '@/services/personal-chat.service';
@@ -83,78 +83,80 @@ export function NewPersonalChatModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <MessageCirclePlus className="h-4 w-4 text-primary" />
-            New Personal Chat
+          <DialogTitle className="flex items-center gap-2 text-lg font-bold">
+            <MessageCirclePlus className="h-5 w-5 text-emerald-600" />
+            New WhatsApp-Style Chat
           </DialogTitle>
-          <DialogDescription>
-            Find someone by mobile number, @username, or full name.
+          <DialogDescription className="text-xs">
+            Find anyone instantly by their @username, full name, or phone number.
           </DialogDescription>
         </DialogHeader>
 
         <div className="relative">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => void handleSearch(e.target.value)}
-            placeholder="Search +919876543210, @username, or name..."
-            className="pl-9"
+            placeholder="Type @username or name..."
+            className="pl-9 text-sm"
             autoFocus
           />
         </div>
 
-        <ScrollArea className="h-64 rounded-md border border-border p-1">
+        <ScrollArea className="h-64 rounded-xl border border-border p-1 bg-muted/10">
           {searching ? (
             <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
             </div>
           ) : results.length === 0 ? (
-            <p className="text-xs text-muted-foreground text-center py-12 px-4">
-              {query.trim().length < 2
-                ? 'Type at least 2 characters to search people.'
-                : 'No matching users found.'}
-            </p>
+            <div className="text-center py-12 px-4 space-y-1">
+              <p className="text-xs text-muted-foreground">
+                {query.trim().length < 2
+                  ? 'Type at least 2 characters to search by @username or name.'
+                  : 'No users found matching that username or name.'}
+              </p>
+            </div>
           ) : (
             <div className="space-y-1">
               {results.map((person) => (
                 <div
                   key={person.id}
-                  className="flex items-center justify-between gap-3 rounded-md p-2 hover:bg-muted/50"
+                  className="flex items-center justify-between gap-3 rounded-lg p-2.5 hover:bg-emerald-500/10 transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Avatar className="h-9 w-9">
+                    <Avatar className="h-10 w-10 border border-border">
                       <AvatarImage src={person.avatar_url || ''} />
-                      <AvatarFallback className="text-xs">
+                      <AvatarFallback className="text-xs font-semibold bg-emerald-600/15 text-emerald-700 dark:text-emerald-400">
                         {person.full_name.substring(0, 2).toUpperCase()}
                       </AvatarFallback>
                     </Avatar>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{person.full_name}</p>
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                        {person.phone && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <Phone className="h-3 w-3" />
-                            {person.phone}
-                          </span>
-                        )}
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-semibold truncate">{person.full_name}</p>
                         {person.username && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <AtSign className="h-3 w-3" />
-                            {person.username}
+                          <span className="text-xs text-emerald-600 dark:text-emerald-400 font-mono">
+                            @{person.username}
                           </span>
                         )}
                       </div>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {person.about || person.phone || 'Available on ITConnect'}
+                      </p>
                     </div>
                   </div>
                   <Button
                     size="sm"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1 shrink-0"
                     disabled={startingId === person.id}
                     onClick={() => void handleStart(person.id)}
                   >
                     {startingId === person.id ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      'Chat'
+                      <>
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Chat
+                      </>
                     )}
                   </Button>
                 </div>

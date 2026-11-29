@@ -75,6 +75,16 @@ export function OrganizationSettingsPage() {
 
   const orgId = currentOrg?.id;
 
+  useEffect(() => {
+    if (user?.id && !currentOrg) {
+      useWorkspaceStore.getState().fetchOrganizations(user.id).then((orgs) => {
+        if (orgs && orgs.length > 0) {
+          useWorkspaceStore.getState().setCurrentOrg(orgs[0]);
+        }
+      });
+    }
+  }, [user?.id, currentOrg]);
+
   const loadData = async () => {
     if (!orgId) return;
     setLoading(true);

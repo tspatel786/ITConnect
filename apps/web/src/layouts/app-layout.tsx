@@ -59,6 +59,7 @@ import { NotificationsPopover } from '@/components/layout/notifications-popover'
 import { CreateOrganizationModal } from '@/components/modals/create-organization-modal';
 import { CreateWorkspaceModal } from '@/components/modals/create-workspace-modal';
 import { InviteMemberModal } from '@/components/modals/invite-member-modal';
+import { SetUsernameModal } from '@/components/modals/set-username-modal';
 
 // ─── Create Channel Modal ─────────────────────────────────────────────────────
 
@@ -326,6 +327,15 @@ export function AppLayout() {
   const [createOrgOpen, setCreateOrgOpen] = useState(false);
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [setUsernameOpen, setSetUsernameOpen] = useState(false);
+
+  // Automatically prompt user to choose @username if missing
+  useEffect(() => {
+    if (profile && !profile.username) {
+      const timer = setTimeout(() => setSetUsernameOpen(true), 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [profile]);
 
   const handleOpenInvite = () => {
     if (!currentOrg) {
@@ -798,6 +808,11 @@ export function AppLayout() {
         </>
       )}
 
+      <SetUsernameModal
+        open={setUsernameOpen}
+        onClose={() => setSetUsernameOpen(false)}
+      />
+
       {/* Desktop sidebar */}
       <aside
         className={cn(
@@ -880,7 +895,18 @@ export function AppLayout() {
               <DropdownMenuContent className="w-56" align="end">
                 <div className="px-2 py-1.5">
                   <p className="text-sm font-semibold">{profile?.full_name || 'User'}</p>
-                  <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+                  {profile?.username ? (
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400 font-mono font-medium">@{profile.username}</p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setSetUsernameOpen(true)}
+                      className="text-xs text-amber-600 dark:text-amber-400 font-medium hover:underline flex items-center gap-1"
+                    >
+                      Set @username
+                    </button>
+                  )}
+                  <p className="text-xs text-muted-foreground truncate mt-0.5">{user?.email}</p>
                 </div>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => navigate(`/w/${workspaceId || 'default'}/settings/profile`)}>

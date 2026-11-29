@@ -151,7 +151,35 @@ export const router = createBrowserRouter([
         children: [
           {
             index: true,
-            element: <AdminDashboard />,
+            element: <AdminDashboard defaultTab="overview" />,
+          },
+          {
+            path: 'users',
+            element: <AdminDashboard defaultTab="members" />,
+          },
+          {
+            path: 'members',
+            element: <AdminDashboard defaultTab="members" />,
+          },
+          {
+            path: 'organizations',
+            element: <OrganizationSettingsPage />,
+          },
+          {
+            path: 'workspaces',
+            element: <AdminDashboard defaultTab="workspaces" />,
+          },
+          {
+            path: 'billing',
+            element: <AdminDashboard defaultTab="billing" />,
+          },
+          {
+            path: 'settings',
+            element: <OrganizationSettingsPage />,
+          },
+          {
+            path: 'audit-logs',
+            element: <AdminDashboard defaultTab="audit" />,
           },
         ],
       },

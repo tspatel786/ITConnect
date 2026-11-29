@@ -19,6 +19,8 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _usernameController = TextEditingController();
+  final _aboutController = TextEditingController();
   final _statusMessageController = TextEditingController();
   final _phoneController = TextEditingController();
   String _presenceStatus = 'online';
@@ -28,6 +30,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _usernameController.dispose();
+    _aboutController.dispose();
     _statusMessageController.dispose();
     _phoneController.dispose();
     super.dispose();
@@ -36,6 +40,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void _populateData(Profile? profile) {
     if (_initialized || profile == null) return;
     _nameController.text = profile.fullName;
+    _usernameController.text = profile.username ?? '';
+    _aboutController.text = profile.about ?? '';
     _statusMessageController.text = profile.statusMessage ?? '';
     _phoneController.text = profile.phone ?? '';
     _presenceStatus = profile.status;
@@ -55,6 +61,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       await profileService.updateProfile(
         userId: user.id,
         fullName: _nameController.text,
+        username: _usernameController.text,
+        about: _aboutController.text,
         statusMessage: _statusMessageController.text,
         phone: _phoneController.text,
         status: _presenceStatus,
@@ -220,6 +228,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   hint: 'John Doe',
                   prefixIcon: const Icon(Icons.person_outline, size: 20),
                   validator: (v) => Validators.validateName(v, 'Full Name'),
+                ),
+                const SizedBox(height: 16),
+
+                // Username (@handle)
+                CustomTextField(
+                  controller: _usernameController,
+                  label: 'Username',
+                  hint: 'taufikpatel',
+                  prefixIcon: const Icon(Icons.alternate_email_rounded, size: 20),
+                ),
+                const SizedBox(height: 16),
+
+                // About (WhatsApp style Bio)
+                CustomTextField(
+                  controller: _aboutController,
+                  label: 'About (WhatsApp Bio)',
+                  hint: 'Hey there! I am using ITConnect.',
+                  prefixIcon: const Icon(Icons.info_outline_rounded, size: 20),
                 ),
                 const SizedBox(height: 16),
 

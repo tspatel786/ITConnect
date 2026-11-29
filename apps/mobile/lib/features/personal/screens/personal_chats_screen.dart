@@ -79,7 +79,7 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
                     return ListTile(
                       leading: CircleAvatar(child: Text((u['full_name'] as String? ?? 'U')[0].toUpperCase())),
                       title: Text(u['full_name'] as String? ?? 'User'),
-                      subtitle: Text((u['phone'] ?? u['username'] ?? '') as String),
+                      subtitle: Text((u['username'] != null ? '@${u['username']}' : (u['phone'] ?? '')).toString()),
                       onTap: () async {
                         final chatId = await _repo.startPersonalChat(u['id'] as String);
                         if (ctx.mounted) Navigator.pop(ctx);

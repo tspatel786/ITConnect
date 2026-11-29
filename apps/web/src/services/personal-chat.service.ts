@@ -245,6 +245,73 @@ export const personalChatService = {
     if (error) throw error;
   },
 
+  async unblockUser(blockerId: string, blockedId: string) {
+    const { error } = await supabase
+      .from('blocks' as unknown as 'profiles')
+      .delete()
+      .match({ blocker_id: blockerId, blocked_id: blockedId });
+    if (error) throw error;
+  },
+
+  async getBlockStatus(
+    userId: string,
+    otherUserId: string
+  ): Promise<{ iBlocked: boolean; theyBlocked: boolean }> {
+    const { data, error } = await (supabase as unknown as {
+      from: (t: string) => {
+        select: (cols: string) => {
+          or: (f: string) => Promise<{
+            data: Array<{ blocker_id: string; blocked_id: string }> | null;
+            error: unknown;
+          }>;
+        };
+      };
+    })
+      .from('blocks')
+      .select('blocker_id, blocked_id')
+      .or(
+        `and(blocker_id.eq.${userId},blocked_id.eq.${otherUserId}),and(blocker_id.eq.${otherUserId},blocked_id.eq.${userId})`
+      );
+
+    if (error || !data) return { iBlocked: false, theyBlocked: false };
+
+    const iBlocked = data.some((r) => r.blocker_id === userId && r.blocked_id === otherUserId);
+    const theyBlocked = data.some((r) => r.blocker_id === otherUserId && r.blocked_id === userId);
+    return { iBlocked, theyBlocked };
+  },
+
+  async getBlockedUsers(userId: string) {
+    const { data: blockRows, error } = await (supabase as unknown as {
+      from: (t: string) => {
+        select: (cols: string) => {
+          eq: (c: string, v: string) => Promise<{
+            data: Array<{ id: string; blocked_id: string; created_at: string }> | null;
+            error: unknown;
+          }>;
+        };
+      };
+    })
+      .from('blocks')
+      .select('id, blocked_id, created_at')
+      .eq('blocker_id', userId);
+
+    if (error || !blockRows || blockRows.length === 0) return [];
+
+    const blockedIds = blockRows.map((b) => b.blocked_id);
+    const { data: userProfiles } = await supabase
+      .from('profiles')
+      .select('id, full_name, username, avatar_url, phone, about')
+      .in('id', blockedIds);
+
+    return (userProfiles || []).map((p) => {
+      const match = blockRows.find((b) => b.blocked_id === p.id);
+      return {
+        ...p,
+        blocked_at: match?.created_at,
+      };
+    });
+  },
+
   async reportUser(reporterId: string, reportedUserId: string, reason: string) {
     const { error } = await (supabase as unknown as {
       from: (t: string) => { insert: (v: unknown) => Promise<{ error: unknown }> };

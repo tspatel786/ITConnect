@@ -5,6 +5,8 @@ class Profile {
   final String? statusMessage;
   final String status;
   final String? phone;
+  final String? username;
+  final String? about;
   final String? timezone;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -16,6 +18,8 @@ class Profile {
     this.statusMessage,
     this.status = 'offline',
     this.phone,
+    this.username,
+    this.about,
     this.timezone = 'UTC',
     required this.createdAt,
     required this.updatedAt,
@@ -29,6 +33,8 @@ class Profile {
       statusMessage: json['status_message'] as String?,
       status: json['status'] as String? ?? 'offline',
       phone: json['phone'] as String?,
+      username: json['username'] as String?,
+      about: json['about'] as String?,
       timezone: json['timezone'] as String? ?? 'UTC',
       createdAt: json['created_at'] != null
           ? DateTime.parse(json['created_at'] as String)
@@ -47,6 +53,8 @@ class Profile {
       'status_message': statusMessage,
       'status': status,
       'phone': phone,
+      'username': username,
+      'about': about,
       'timezone': timezone,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
@@ -60,6 +68,8 @@ class Profile {
     String? statusMessage,
     String? status,
     String? phone,
+    String? username,
+    String? about,
     String? timezone,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -71,6 +81,8 @@ class Profile {
       statusMessage: statusMessage ?? this.statusMessage,
       status: status ?? this.status,
       phone: phone ?? this.phone,
+      username: username ?? this.username,
+      about: about ?? this.about,
       timezone: timezone ?? this.timezone,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

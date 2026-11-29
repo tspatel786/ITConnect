@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
@@ -25,6 +25,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { useWorkspaceStore } from '@/stores/workspace-store';
 import { adminService } from '@/services/admin.service';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -967,20 +968,61 @@ function AuditLogTab({ orgId }: { orgId: string }) {
 
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 
-export function AdminDashboard() {
+export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
   const { user } = useAuth();
-  const { currentOrg } = useWorkspace();
+  const { currentOrg, setCurrentOrg } = useWorkspace();
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState(defaultTab || 'overview');
+  const [loadingOrg, setLoadingOrg] = useState(!currentOrg);
+
+  useEffect(() => {
+    if (defaultTab) {
+      setActiveTab(defaultTab);
+    }
+  }, [defaultTab]);
+
+  useEffect(() => {
+    if (user?.id && !currentOrg) {
+      setLoadingOrg(true);
+      useWorkspaceStore
+        .getState()
+        .fetchOrganizations(user.id)
+        .then((orgs) => {
+          if (orgs && orgs.length > 0) {
+            setCurrentOrg(orgs[0]);
+          }
+        })
+        .finally(() => {
+          setLoadingOrg(false);
+        });
+    } else if (currentOrg) {
+      setLoadingOrg(false);
+    }
+  }, [user?.id, currentOrg, setCurrentOrg]);
 
   const orgId = currentOrg?.id ?? '';
   const userId = user?.id ?? '';
+
+  if (loadingOrg) {
+    return (
+      <div className="flex flex-col items-center justify-center h-64 gap-3 text-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-sm text-muted-foreground">Loading organization admin console...</p>
+      </div>
+    );
+  }
 
   if (!orgId) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3 text-center">
         <Building2 className="h-10 w-10 text-muted-foreground" />
-        <p className="text-sm text-muted-foreground">No organization selected.</p>
+        <p className="text-sm font-semibold">No organization found</p>
+        <p className="text-xs text-muted-foreground max-w-sm">
+          You need an organization to use the admin console. Create or join an organization to get started.
+        </p>
+        <Button size="sm" onClick={() => (window.location.href = '/onboarding')}>
+          Go to Organization Setup
+        </Button>
       </div>
     );
   }
