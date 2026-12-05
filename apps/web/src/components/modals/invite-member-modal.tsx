@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Loader2, Copy, Check, UserPlus } from 'lucide-react';
+import { Mail, Loader2, Copy, Check, UserPlus, AlertCircle, MessageCircle, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
@@ -51,6 +51,8 @@ export function InviteMemberModal({
   );
   const [loading, setLoading] = useState(false);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [emailSent, setEmailSent] = useState<boolean | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -73,9 +75,16 @@ export function InviteMemberModal({
       });
 
       const origin = window.location.origin;
-      const link = `${origin}/invite/${invitation.token}`;
+      const link = invitation.invitationLink || `${origin}/invite/${invitation.token}`;
       setInviteLink(link);
-      toast.success(`Invitation created for ${email}`);
+      setEmailSent(Boolean(invitation.emailSent));
+      setWarningMsg(invitation.warning || null);
+
+      if (invitation.emailSent) {
+        toast.success(`Invitation email sent directly to ${email}!`);
+      } else {
+        toast.info(`Invitation link created for ${email}. Please share the link manually.`);
+      }
       if (onInvited) onInvited();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to send invitation';
@@ -93,9 +102,24 @@ export function InviteMemberModal({
     setTimeout(() => setCopied(false), 2500);
   };
 
+  const handleWhatsAppShare = () => {
+    if (!inviteLink) return;
+    const text = `Join ${orgName} on ITConnect:\n${inviteLink}`;
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
+  };
+
+  const handleEmailClientShare = () => {
+    if (!inviteLink) return;
+    const subject = `Invitation to join ${orgName} on ITConnect`;
+    const body = `Hi,\n\nYou have been invited to join ${orgName} on ITConnect.\n\nClick the link below to accept your invitation:\n${inviteLink}\n\nThis invitation link expires in 7 days.`;
+    window.open(`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`);
+  };
+
   const handleReset = () => {
     setEmail('');
     setInviteLink(null);
+    setEmailSent(null);
+    setWarningMsg(null);
     setCopied(false);
     onClose();
   };
@@ -119,27 +143,64 @@ export function InviteMemberModal({
 
         {inviteLink ? (
           <div className="space-y-4 py-3">
-            <div className="p-3 rounded-lg bg-green-500/10 border border-green-500/20 text-sm">
-              <p className="font-semibold text-green-700 dark:text-green-400">
-                Invitation link generated!
-              </p>
-              <p className="text-muted-foreground text-xs mt-1">
-                Share this link directly with {email} so they can join immediately.
-              </p>
-            </div>
+            {emailSent ? (
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-sm">
+                <p className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                  <Check className="h-4 w-4" /> Invitation email sent to {email}!
+                </p>
+                <p className="text-muted-foreground text-xs mt-1">
+                  The recipient received an email with their invite. You can also copy the direct link below.
+                </p>
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-sm space-y-1">
+                <p className="font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  Invitation link created (Email not dispatched)
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {warningMsg || 'RESEND_API_KEY is not configured in Supabase Secrets, so automated email was skipped.'}
+                </p>
+                <p className="text-xs text-foreground font-medium pt-1">
+                  Share this link directly with <strong>{email}</strong>:
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label>Invitation Link</Label>
               <div className="flex items-center gap-2">
-                <Input value={inviteLink} readOnly className="text-xs font-mono select-all" />
+                <Input value={inviteLink} readOnly className="text-xs font-mono select-all flex-1" />
                 <Button variant="outline" size="icon" onClick={handleCopyLink} title="Copy link">
-                  {copied ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
+                  {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                 </Button>
               </div>
             </div>
 
+            {/* Quick Share Options */}
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                onClick={handleWhatsAppShare}
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Share on WhatsApp
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1 gap-1.5 text-xs text-blue-700 dark:text-blue-400 border-blue-500/30 hover:bg-blue-500/10"
+                onClick={handleEmailClientShare}
+              >
+                <Mail className="h-3.5 w-3.5" />
+                Open Email App
+              </Button>
+            </div>
+
             <DialogFooter className="pt-2">
-              <Button onClick={handleReset}>Done</Button>
+              <Button onClick={handleReset} className="w-full">Done</Button>
             </DialogFooter>
           </div>
         ) : (

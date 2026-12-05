@@ -227,7 +227,7 @@ export const router = createBrowserRouter([
           },
           {
             path: 'audit-logs',
-            element: <SuperAdminDashboard initialTab="overview" />,
+            element: <SuperAdminDashboard initialTab="audit" />,
           },
           {
             path: 'settings',
@@ -235,7 +235,7 @@ export const router = createBrowserRouter([
           },
           {
             path: 'reports',
-            element: <SuperAdminDashboard initialTab="overview" />,
+            element: <SuperAdminDashboard initialTab="audit" />,
           },
         ],
       },

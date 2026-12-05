@@ -92,6 +92,44 @@ class PersonalChatRepository {
     });
   }
 
+  Future<void> togglePinChat(String chatId, String userId, bool isPinned) async {
+    await _client
+        .from('personal_chat_members')
+        .update({'is_pinned': isPinned})
+        .match({'chat_id': chatId, 'user_id': userId});
+  }
+
+  Future<void> toggleMuteChat(String chatId, String userId, bool isMuted) async {
+    await _client
+        .from('personal_chat_members')
+        .update({'is_muted': isMuted})
+        .match({'chat_id': chatId, 'user_id': userId});
+  }
+
+  Future<List<Map<String, dynamic>>> getActiveStories() async {
+    try {
+      final rows = await _client
+          .from('user_stories')
+          .select('*, profile:profiles!user_stories_user_id_fkey(id, full_name, avatar_url, username)')
+          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+          .order('created_at', ascending: false);
+      return List<Map<String, dynamic>>.from(rows);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> createStory(String userId, String caption) async {
+    await _client.from('user_stories').insert({
+      'user_id': userId,
+      'caption': caption.trim(),
+    });
+  }
+
+  Future<void> deleteStory(String storyId) async {
+    await _client.from('user_stories').delete().eq('id', storyId);
+  }
+
   RealtimeChannel subscribeToChat(String chatId, void Function() onChange) {
     return _client
         .channel('mobile-personal-$chatId-${DateTime.now().millisecondsSinceEpoch}')
@@ -148,7 +186,6 @@ class PersonalChatRepository {
         .inFilter('id', blockedIds);
 
     return List<Map<String, dynamic>>.from(profiles);
-  }
   }
 
   Future<void> reportUser({

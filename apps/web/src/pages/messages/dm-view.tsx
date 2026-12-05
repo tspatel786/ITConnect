@@ -6,7 +6,6 @@ import {
   Phone,
   Video,
   Mic,
-  MicOff,
   Paperclip,
   Send,
   Pencil,
@@ -16,9 +15,12 @@ import {
   X,
   Reply,
   MessageSquare,
+  Search,
+  Pin,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -42,13 +44,14 @@ import { MeetingRoomModal } from '@/pages/meetings/meeting-room-modal';
 import { WhatsAppCallModal } from '@/components/chat/whatsapp-call-modal';
 import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
 import { WhatsAppAudioPlayer } from '@/components/chat/whatsapp-audio-player';
-import { MediaLightbox } from '@/components/chat/media-lightbox';
+import { PinnedMessagesDialog } from '@/components/chat/pinned-messages-dialog';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
   insertMentions,
+  pinMessage,
   type ReceiptStatus,
 } from '@/services/message-receipts.service';
 import type { Meeting, MessageAttachment, MessageReaction } from '@/types';
@@ -104,6 +107,7 @@ interface MessageRowProps {
   replyCount?: number;
   onReact: (messageId: string, emoji: string, hasReacted?: boolean) => void;
   onReply: (msg: MessageWithSender) => void;
+  onPin: (messageId: string) => void;
   onEdit: (msg: MessageWithSender) => void;
   onDelete: (messageId: string) => void;
 }
@@ -118,6 +122,7 @@ function MessageRow({
   replyCount = 0,
   onReact,
   onReply,
+  onPin,
   onEdit,
   onDelete,
 }: MessageRowProps) {
@@ -223,6 +228,15 @@ function MessageRow({
           >
             <Reply className="h-3 w-3" />
           </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6"
+            onClick={() => onPin(msg.id)}
+            title="Pin message"
+          >
+            <Pin className="h-3 w-3" />
+          </Button>
           {msg.sender_id === currentUserId && (
             <>
               <Button
@@ -263,6 +277,9 @@ export function DmView() {
   const [editingMsg, setEditingMsg] = useState<MessageWithSender | null>(null);
   const [editText, setEditText] = useState('');
   const [membersOpen, setMembersOpen] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
   const [threadParent, setThreadParent] = useState<ThreadParentMessage | null>(null);
   const [activeMeeting, setActiveMeeting] = useState<Meeting | null>(null);
   const [joinInfo, setJoinInfo] = useState<MeetingRoomJoinInfo | null>(null);
@@ -331,7 +348,11 @@ export function DmView() {
     !isGroup && otherMembers.length > 0 && isOnline(otherMembers[0]?.presence);
   const otherPresence = !isGroup && otherMembers.length > 0 ? otherMembers[0]?.presence : null;
 
-  const sortedMessages = messages;
+  const sortedMessages = useMemo(() => {
+    if (!searchTerm.trim()) return messages;
+    const q = searchTerm.toLowerCase();
+    return messages.filter((m) => m.content.toLowerCase().includes(q));
+  }, [messages, searchTerm]);
   const messageIds = useMemo(() => sortedMessages.map((m) => m.id), [sortedMessages]);
 
   const [receipts, setReceipts] = useState<Record<string, ReceiptStatus>>({});
@@ -716,6 +737,27 @@ export function DmView() {
               <span className="hidden sm:inline">Start Huddle</span>
             </Button>
           )}
+          <Button
+            variant={searchOpen ? 'secondary' : 'ghost'}
+            size="icon"
+            className="h-8 w-8"
+            title="Search messages"
+            onClick={() => {
+              setSearchOpen((s) => !s);
+              if (searchOpen) setSearchTerm('');
+            }}
+          >
+            <Search className="h-4 w-4 text-muted-foreground" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            title="Pinned messages"
+            onClick={() => setPinnedOpen(true)}
+          >
+            <Pin className="h-4 w-4 text-muted-foreground" />
+          </Button>
           {isGroup && (
             <Button
               variant="ghost"
@@ -728,6 +770,24 @@ export function DmView() {
           )}
         </div>
       </div>
+
+      {searchOpen && (
+        <div className="px-4 py-2 border-b border-border bg-muted/30 flex items-center gap-2 shrink-0">
+          <Search className="h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search messages in this conversation..."
+            className="h-7 text-xs flex-1"
+            autoFocus
+          />
+          {searchTerm && (
+            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setSearchTerm('')}>
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Message list */}
       <div className="flex-1 min-h-0 overflow-hidden relative">
@@ -842,6 +902,12 @@ export function DmView() {
                         replyCount={replyCounts[msg.id] ?? 0}
                         onReact={(id, emoji, mine) => void handleReact(id, emoji, mine)}
                         onReply={(m) => setThreadParent(m)}
+                        onPin={(id) => {
+                          void pinMessage(id, { conversationId }).then(() => {
+                            void queryClient.invalidateQueries({ queryKey: ['pinned-messages', conversationId] });
+                            toast.success('Message pinned');
+                          });
+                        }}
                         onEdit={handleEdit}
                         onDelete={() => setDeleteTargetMsg(msg)}
                       />
@@ -1013,6 +1079,13 @@ export function DmView() {
           </ScrollArea>
         </SheetContent>
       </Sheet>
+
+      <PinnedMessagesDialog
+        open={pinnedOpen}
+        onOpenChange={setPinnedOpen}
+        context={{ conversationId }}
+        title={`Pinned in ${headerName}`}
+      />
 
       <ThreadDrawer parentMessage={threadParent} onClose={() => setThreadParent(null)} />
 

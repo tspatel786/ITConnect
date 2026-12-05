@@ -152,7 +152,11 @@ export const dmService = {
 
   subscribeToConversation(
     conversationId: string,
-    callback: (payload: unknown) => void
+    callback: (payload: {
+      eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+      new: Record<string, unknown>;
+      old: Record<string, unknown>;
+    }) => void
   ): RealtimeChannel {
     return supabase
       .channel(`dm:${conversationId}:${crypto.randomUUID().slice(0, 8)}`)
@@ -164,7 +168,14 @@ export const dmService = {
           table: 'messages',
           filter: `conversation_id=eq.${conversationId}`,
         },
-        callback
+        (payload) =>
+          callback(
+            payload as unknown as {
+              eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+              new: Record<string, unknown>;
+              old: Record<string, unknown>;
+            }
+          )
       )
       .subscribe();
   },

@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/extensions/context_extensions.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../repositories/personal_chat_repository.dart';
 import '../../../widgets/empty_state.dart';
+import '../../../widgets/user_avatar.dart';
 
 class PersonalChatsScreen extends ConsumerStatefulWidget {
   const PersonalChatsScreen({super.key});
@@ -17,6 +19,7 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
   final _repo = PersonalChatRepository();
   bool _loading = true;
   List<Map<String, dynamic>> _chats = [];
+  List<Map<String, dynamic>> _stories = [];
 
   @override
   void initState() {
@@ -29,11 +32,136 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
     if (user == null) return;
     setState(() => _loading = true);
     try {
-      final rows = await _repo.getMyPersonalChats(user.id);
-      if (mounted) setState(() => _chats = rows);
+      final results = await Future.wait([
+        _repo.getMyPersonalChats(user.id),
+        _repo.getActiveStories(),
+      ]);
+      if (mounted) {
+        setState(() {
+          _chats = results[0];
+          _stories = results[1];
+        });
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _openCreateStoryDialog() {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    final ctrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Post 24h Status'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 200,
+          decoration: const InputDecoration(hintText: "What's on your mind?"),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              final text = ctrl.text.trim();
+              if (text.isEmpty) return;
+              Navigator.pop(dCtx);
+              try {
+                await _repo.createStory(user.id, text);
+                if (mounted) {
+                  context.showSnackBar('Status posted for 24 hours');
+                  _load();
+                }
+              } catch (e) {
+                if (mounted) context.showSnackBar('Failed: $e', isError: true);
+              }
+            },
+            child: const Text('Post'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _viewStory(Map<String, dynamic> story) {
+    final user = ref.read(currentUserProvider);
+    final profile = story['profile'] as Map<String, dynamic>?;
+    final name = profile?['full_name'] as String? ?? 'Status';
+    final isMine = story['user_id'] == user?.id;
+
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Row(
+          children: [
+            Expanded(child: Text(name, style: const TextStyle(fontSize: 16))),
+            if (isMine)
+              IconButton(
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                onPressed: () async {
+                  Navigator.pop(dCtx);
+                  await _repo.deleteStory(story['id'] as String);
+                  _load();
+                },
+              ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (story['media_url'] != null) ...[
+              Image.network(story['media_url'] as String, height: 180, fit: BoxFit.contain),
+              const SizedBox(height: 12),
+            ],
+            Text(
+              story['caption'] as String? ?? '',
+              style: const TextStyle(fontSize: 15),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  void _showChatOptions(Map<String, dynamic> row, String chatId, String title) {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    final isPinned = row['is_pinned'] == true;
+    final isMuted = row['is_muted'] == true;
+
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded),
+              title: Text(isPinned ? 'Unpin "$title"' : 'Pin "$title"'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _repo.togglePinChat(chatId, user.id, !isPinned);
+                _load();
+              },
+            ),
+            ListTile(
+              leading: Icon(isMuted ? Icons.notifications_active_outlined : Icons.notifications_off_outlined),
+              title: Text(isMuted ? 'Unmute notifications' : 'Mute notifications'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _repo.toggleMuteChat(chatId, user.id, !isMuted);
+                _load();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _openNewChatSheet() {
@@ -109,37 +237,152 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _chats.isEmpty
-              ? EmptyState(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  title: 'No Personal Chats',
-                  description: 'Find friends by mobile number or @username to start chatting.',
-                  actionLabel: 'New Chat',
-                  onAction: _openNewChatSheet,
-                )
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView.builder(
-                    itemCount: _chats.length,
-                    itemBuilder: (_, idx) {
-                      final row = _chats[idx];
-                      final chat = row['personal_chats'] as Map<String, dynamic>?;
-                      if (chat == null) return const SizedBox.shrink();
-                      final name = chat['name'] as String? ?? 'Personal Chat';
-                      return ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: AppColors.primary.withOpacity(0.1),
-                          child: const Icon(Icons.person_outline, color: AppColors.primary),
+      body: Column(
+        children: [
+          // 24-Hour Stories Strip
+          SizedBox(
+            height: 92,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              itemCount: 1 + _stories.length,
+              itemBuilder: (_, idx) {
+                if (idx == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: GestureDetector(
+                      onTap: _openCreateStoryDialog,
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AppColors.primary.withOpacity(0.1),
+                              border: Border.all(color: AppColors.primary, width: 1.5),
+                            ),
+                            child: const Icon(Icons.add, color: AppColors.primary),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text('My Status', style: TextStyle(fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                final s = _stories[idx - 1];
+                final profile = s['profile'] as Map<String, dynamic>?;
+                final name = (profile?['full_name'] as String? ?? 'Status').split(' ').first;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: GestureDetector(
+                    onTap: () => _viewStory(s),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFF059669), width: 2),
+                          ),
+                          child: UserAvatar(
+                            radius: 23,
+                            name: name,
+                            avatarUrl: profile?['avatar_url'] as String?,
+                          ),
                         ),
-                        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: const Text('Tap to open conversation'),
-                        onTap: () => context.push('/personal/${chat['id']}'),
-                      );
-                    },
+                        const SizedBox(height: 4),
+                        Text(name, style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis),
+                      ],
+                    ),
                   ),
-                ),
+                );
+              },
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _chats.isEmpty
+                    ? EmptyState(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        title: 'No Personal Chats',
+                        description: 'Find friends by @username or name to start chatting.',
+                        actionLabel: 'New Chat',
+                        onAction: _openNewChatSheet,
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        child: ListView.builder(
+                          itemCount: _chats.length,
+                          itemBuilder: (_, idx) {
+                            final row = _chats[idx];
+                            // Support both flat personal_my_chats RPC and fallback nested personal_chats
+                            final nestedChat = row['personal_chats'] as Map<String, dynamic>?;
+                            final chatId = (row['id'] ?? nestedChat?['id'] ?? row['chat_id']) as String?;
+                            if (chatId == null) return const SizedBox.shrink();
+
+                            final otherUser = row['other_user'] as Map<String, dynamic>?;
+                            final lastMsg = row['last_message'] as Map<String, dynamic>?;
+                            final isGroup = (row['is_group'] ?? nestedChat?['is_group']) == true;
+                            final title = isGroup
+                                ? ((row['name'] ?? nestedChat?['name']) as String? ?? 'Group Chat')
+                                : (otherUser?['full_name'] as String? ??
+                                    (row['name'] ?? nestedChat?['name']) as String? ??
+                                    'Personal Chat');
+                            final subtitle = lastMsg?['content'] as String? ??
+                                (otherUser?['username'] != null ? '@${otherUser!['username']}' : 'Tap to open conversation');
+                            final unread = (row['unread_count'] as num?)?.toInt() ?? 0;
+                            final isPinned = row['is_pinned'] == true;
+                            final isMuted = row['is_muted'] == true;
+
+                            return ListTile(
+                              leading: UserAvatar(
+                                radius: 22,
+                                name: title,
+                                avatarUrl: otherUser?['avatar_url'] as String?,
+                              ),
+                              title: Row(
+                                children: [
+                                  if (isPinned) ...[
+                                    const Icon(Icons.push_pin_rounded, size: 14, color: Color(0xFF059669)),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  if (isMuted) ...[
+                                    const Icon(Icons.volume_off_rounded, size: 14, color: AppColors.textMuted),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      title,
+                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              subtitle: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: unread > 0
+                                  ? CircleAvatar(
+                                      radius: 10,
+                                      backgroundColor: const Color(0xFF059669),
+                                      child: Text(
+                                        unread > 99 ? '99+' : '$unread',
+                                        style: const TextStyle(fontSize: 10, color: Colors.white),
+                                      ),
+                                    )
+                                  : null,
+                              onTap: () => context.push('/personal/$chatId'),
+                              onLongPress: () => _showChatOptions(row, chatId, title),
+                            );
+                          },
+                        ),
+                      ),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openNewChatSheet,
         backgroundColor: AppColors.primary,

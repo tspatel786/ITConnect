@@ -34,6 +34,35 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   bool _isSending = false;
+  Map<String, dynamic>? _otherProfile;
+  String _otherStatus = 'offline';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOtherMember();
+  }
+
+  Future<void> _loadOtherMember() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('direct_conversation_members')
+          .select('user_id, profiles!direct_conversation_members_user_id_fkey(id, full_name, avatar_url, status)')
+          .eq('conversation_id', widget.conversationId)
+          .neq('user_id', user.id)
+          .limit(1);
+      if (rows.isNotEmpty && mounted) {
+        final row = rows.first;
+        final prof = row['profiles'] as Map<String, dynamic>?;
+        setState(() {
+          _otherProfile = prof;
+          _otherStatus = prof?['status'] as String? ?? 'offline';
+        });
+      }
+    } catch (_) {}
+  }
 
   /// Whether the list is scrolled close enough to the bottom that we should
   /// auto-scroll when a new message arrives.
@@ -128,27 +157,34 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: const Row(
+        title: Row(
           children: [
             UserAvatar(
               radius: 18,
-              name: 'Direct Message',
-              status: 'online',
+              name: _otherProfile?['full_name'] as String? ?? 'Direct Message',
+              avatarUrl: _otherProfile?['avatar_url'] as String?,
+              status: _otherStatus,
               showStatus: true,
             ),
-            SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Conversation',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                ),
-                Text(
-                  'Online',
-                  style: TextStyle(fontSize: 12, color: AppColors.online),
-                ),
-              ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _otherProfile?['full_name'] as String? ?? 'Direct Message',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    _otherStatus[0].toUpperCase() + _otherStatus.substring(1),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _otherStatus == 'online' ? AppColors.online : AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

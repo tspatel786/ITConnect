@@ -27,6 +27,9 @@ import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { adminService } from '@/services/admin.service';
+import { supabase } from '@/lib/supabase';
+import { CreateWorkspaceModal } from '@/components/modals/create-workspace-modal';
+import { AccessDeniedPage } from '@/pages/access-denied';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -157,9 +160,11 @@ function StatCard({ title, value, icon, loading, description }: StatCardProps) {
 function OverviewTab({
   orgId,
   onInvite,
+  onCreateWorkspace,
 }: {
   orgId: string;
   onInvite: () => void;
+  onCreateWorkspace: () => void;
 }) {
   const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['admin-stats', orgId],
@@ -253,7 +258,7 @@ function OverviewTab({
               size="sm"
               variant="outline"
               className="justify-start gap-2 w-full"
-              onClick={() => toast.info('Create Workspace — coming soon')}
+              onClick={onCreateWorkspace}
             >
               <Plus className="h-4 w-4" />
               Create Workspace
@@ -620,7 +625,13 @@ function PendingInvitations({ orgId }: { orgId: string }) {
 
 // ─── Workspaces Tab ───────────────────────────────────────────────────────────
 
-function WorkspacesTab({ orgId }: { orgId: string }) {
+function WorkspacesTab({
+  orgId,
+  onCreateWorkspace,
+}: {
+  orgId: string;
+  onCreateWorkspace: () => void;
+}) {
   const qc = useQueryClient();
 
   const { data: workspaces, isLoading } = useQuery({
@@ -657,15 +668,26 @@ function WorkspacesTab({ orgId }: { orgId: string }) {
 
   if (!workspaces?.length) {
     return (
-      <div className="rounded-lg border border-dashed border-border p-12 text-center">
-        <Building2 className="h-10 w-10 text-muted-foreground mx-auto mb-3" />
+      <div className="rounded-lg border border-dashed border-border p-12 text-center space-y-3">
+        <Building2 className="h-10 w-10 text-muted-foreground mx-auto" />
         <p className="text-sm text-muted-foreground">No workspaces yet.</p>
+        <Button size="sm" onClick={onCreateWorkspace} className="gap-1.5">
+          <Plus className="h-4 w-4" />
+          Create Workspace
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button size="sm" onClick={onCreateWorkspace} className="gap-1.5">
+          <Plus className="h-4 w-4" />
+          Create Workspace
+        </Button>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       {workspaces.map((ws) => (
         <Card key={ws.id} className={cn(ws.is_archived && 'opacity-60')}>
           <CardContent className="p-5 space-y-4">
@@ -708,6 +730,7 @@ function WorkspacesTab({ orgId }: { orgId: string }) {
           </CardContent>
         </Card>
       ))}
+      </div>
     </div>
   );
 }
@@ -971,7 +994,9 @@ function AuditLogTab({ orgId }: { orgId: string }) {
 export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
   const { user } = useAuth();
   const { currentOrg, setCurrentOrg } = useWorkspace();
+  const qc = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const [activeTab, setActiveTab] = useState(defaultTab || 'overview');
   const [loadingOrg, setLoadingOrg] = useState(!currentOrg);
 
@@ -1003,12 +1028,32 @@ export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
   const orgId = currentOrg?.id ?? '';
   const userId = user?.id ?? '';
 
-  if (loadingOrg) {
+  const { data: myOrgRole, isLoading: roleLoading } = useQuery({
+    queryKey: ['admin-my-org-role', orgId, userId],
+    enabled: !!orgId && !!userId,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('org_members')
+        .select('role')
+        .eq('org_id', orgId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      return data?.role ?? null;
+    },
+  });
+
+  if (loadingOrg || (orgId && roleLoading)) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3 text-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <p className="text-sm text-muted-foreground">Loading organization admin console...</p>
       </div>
+    );
+  }
+
+  if (orgId && myOrgRole && !['owner', 'admin'].includes(myOrgRole)) {
+    return (
+      <AccessDeniedPage message="Organization Owner or Admin permissions are required to view the Admin Console." />
     );
   }
 
@@ -1056,6 +1101,7 @@ export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
               setActiveTab('members');
               setInviteOpen(true);
             }}
+            onCreateWorkspace={() => setCreateWorkspaceOpen(true)}
           />
         </TabsContent>
 
@@ -1069,7 +1115,10 @@ export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
         </TabsContent>
 
         <TabsContent value="workspaces" className="mt-0">
-          <WorkspacesTab orgId={orgId} />
+          <WorkspacesTab
+            orgId={orgId}
+            onCreateWorkspace={() => setCreateWorkspaceOpen(true)}
+          />
         </TabsContent>
 
         <TabsContent value="billing" className="mt-0">
@@ -1080,6 +1129,16 @@ export function AdminDashboard({ defaultTab }: { defaultTab?: string }) {
           <AuditLogTab orgId={orgId} />
         </TabsContent>
       </Tabs>
+
+      <CreateWorkspaceModal
+        open={createWorkspaceOpen}
+        onClose={() => setCreateWorkspaceOpen(false)}
+        orgId={orgId}
+        onCreated={() => {
+          void qc.invalidateQueries({ queryKey: ['admin-workspaces', orgId] });
+          void qc.invalidateQueries({ queryKey: ['admin-stats', orgId] });
+        }}
+      />
     </div>
   );
 }

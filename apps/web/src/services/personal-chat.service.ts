@@ -6,6 +6,7 @@ export interface PersonalChatSummary {
   is_group: boolean;
   name: string | null;
   avatar_url: string | null;
+  disappearing_seconds?: number | null;
   updated_at: string;
   is_muted: boolean;
   is_pinned: boolean;
@@ -25,6 +26,21 @@ export interface PersonalChatSummary {
     content: string;
     created_at: string;
     sender_id: string;
+  } | null;
+}
+
+export interface UserStoryItem {
+  id: string;
+  user_id: string;
+  media_url: string | null;
+  caption: string | null;
+  created_at: string;
+  expires_at: string;
+  profile?: {
+    id: string;
+    full_name: string;
+    avatar_url: string | null;
+    username: string | null;
   } | null;
 }
 
@@ -250,10 +266,21 @@ export const personalChatService = {
         if (first) otherUser = first;
       }
 
-      const { data: myMembership } = await db
+      const { data: myMembership } = await (supabase as unknown as {
+        from: (t: string) => {
+          select: (c: string) => {
+            eq: (c: string, v: string) => {
+              eq: (c: string, v: string) => {
+                maybeSingle: () => Promise<{ data: Record<string, unknown> | null }>;
+              };
+            };
+          };
+        };
+      })
         .from('personal_chat_members')
         .select('last_read_at, is_muted, is_pinned, is_archived')
         .eq('chat_id', chatId)
+        .eq('user_id', userId)
         .maybeSingle();
 
       return {
@@ -261,11 +288,12 @@ export const personalChatService = {
         is_group: Boolean(chat.is_group),
         name: chat.name ?? null,
         avatar_url: chat.avatar_url ?? null,
+        disappearing_seconds: (chat.disappearing_seconds as number | null) ?? 0,
         updated_at: chat.updated_at,
         is_muted: Boolean(myMembership?.is_muted),
         is_pinned: Boolean(myMembership?.is_pinned),
         is_archived: Boolean(myMembership?.is_archived),
-        last_read_at: myMembership?.last_read_at ?? null,
+        last_read_at: (myMembership?.last_read_at as string | null) ?? null,
         unread_count: 0,
         other_user: otherUser,
         last_message: null,
@@ -376,8 +404,14 @@ export const personalChatService = {
     chatId: string,
     senderId: string,
     content: string,
-    type: Message['type'] = 'text'
+    type: Message['type'] = 'text',
+    disappearingSeconds?: number | null
   ) {
+    const expiresAt =
+      disappearingSeconds && disappearingSeconds > 0
+        ? new Date(Date.now() + disappearingSeconds * 1000).toISOString()
+        : null;
+
     const { data, error } = await supabase
       .from('messages')
       .insert({
@@ -385,12 +419,117 @@ export const personalChatService = {
         sender_id: senderId,
         content,
         type,
+        ...(expiresAt ? { expires_at: expiresAt } : {}),
       } as unknown as never)
       .select()
       .single();
 
     if (error) throw error;
     return data as Message;
+  },
+
+  async updateDisappearingTimer(chatId: string, seconds: number) {
+    const { error } = await (supabase as unknown as {
+      from: (t: string) => {
+        update: (v: Record<string, unknown>) => { eq: (c: string, v: string) => Promise<{ error: unknown }> };
+      };
+    })
+      .from('personal_chats')
+      .update({ disappearing_seconds: seconds })
+      .eq('id', chatId);
+    if (error) throw error;
+  },
+
+  async togglePinChat(chatId: string, userId: string, isPinned: boolean) {
+    const { error } = await (supabase as unknown as {
+      from: (t: string) => {
+        update: (v: Record<string, unknown>) => {
+          eq: (c: string, v: string) => { eq: (c: string, v: string) => Promise<{ error: unknown }> };
+        };
+      };
+    })
+      .from('personal_chat_members')
+      .update({ is_pinned: isPinned })
+      .eq('chat_id', chatId)
+      .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async toggleMuteChat(chatId: string, userId: string, isMuted: boolean) {
+    const { error } = await (supabase as unknown as {
+      from: (t: string) => {
+        update: (v: Record<string, unknown>) => {
+          eq: (c: string, v: string) => { eq: (c: string, v: string) => Promise<{ error: unknown }> };
+        };
+      };
+    })
+      .from('personal_chat_members')
+      .update({ is_muted: isMuted })
+      .eq('chat_id', chatId)
+      .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async getActiveStories(): Promise<UserStoryItem[]> {
+    const { data, error } = await (supabase as unknown as {
+      from: (t: string) => {
+        select: (c: string) => {
+          gt: (c: string, v: string) => {
+            order: (c: string, o: { ascending: boolean }) => Promise<{ data: UserStoryItem[] | null; error: unknown }>;
+          };
+        };
+      };
+    })
+      .from('user_stories')
+      .select('*, profile:profiles!user_stories_user_id_fkey(id, full_name, avatar_url, username)')
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false });
+
+    if (error) return [];
+    return data || [];
+  },
+
+  async createStory(userId: string, caption: string, file?: File): Promise<UserStoryItem> {
+    let mediaUrl: string | null = null;
+    if (file) {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${userId}/${Date.now()}-${safeName}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('stories')
+        .upload(path, file, { contentType: file.type });
+      if (uploadErr) throw uploadErr;
+      const { data: pub } = supabase.storage.from('stories').getPublicUrl(path);
+      mediaUrl = pub.publicUrl;
+    }
+
+    const { data, error } = await (supabase as unknown as {
+      from: (t: string) => {
+        insert: (v: Record<string, unknown>) => {
+          select: (c: string) => { single: () => Promise<{ data: UserStoryItem; error: unknown }> };
+        };
+      };
+    })
+      .from('user_stories')
+      .insert({
+        user_id: userId,
+        caption: caption.trim() || null,
+        media_url: mediaUrl,
+      })
+      .select('*, profile:profiles!user_stories_user_id_fkey(id, full_name, avatar_url, username)')
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  async deleteStory(storyId: string): Promise<void> {
+    const { error } = await (supabase as unknown as {
+      from: (t: string) => { delete: () => { eq: (c: string, v: string) => Promise<{ error: unknown }> } };
+    })
+      .from('user_stories')
+      .delete()
+      .eq('id', storyId);
+    if (error) throw error;
   },
 
   async markRead(chatId: string, userId: string) {

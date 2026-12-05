@@ -3,12 +3,20 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Camera, Check, AtSign, Phone, Info, Shield, Lock, Ban, UserX, Download, Trash2, AlertTriangle } from 'lucide-react';
+import { Loader2, Camera, Check, AtSign, Phone, Shield, Lock, Ban, UserX, Download, Trash2, Globe, Monitor, LogOut } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
+import { useI18n, type SupportedLanguage } from '@/lib/i18n';
 import { authService } from '@/services/auth.service';
 import { personalChatService } from '@/services/personal-chat.service';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,8 +52,107 @@ type ProfileFormValues = z.infer<typeof profileSchema>;
 
 export function ProfileSettingsPage() {
   const { user, profile, setProfile } = useAuth();
+  const { lang, setLang } = useI18n();
   const queryClient = useQueryClient();
   const [isSaving, setIsSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const { data: activeSessions = [], refetch: refetchSessions } = useQuery({
+    queryKey: ['user-sessions', user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => {
+      const db = supabase as unknown as {
+        from: (t: string) => {
+          select: (c: string) => {
+            eq: (c: string, v: string) => {
+              is: (c: string, v: null) => {
+                order: (c: string, o: { ascending: boolean }) => Promise<{ data: Array<{ id: string; device_name: string; platform: string; last_active_at: string; created_at: string }> | null }>;
+              };
+            };
+          };
+        };
+      };
+      const { data } = await db
+        .from('user_sessions')
+        .select('id, device_name, platform, last_active_at, created_at')
+        .eq('user_id', user!.id)
+        .is('revoked_at', null)
+        .order('last_active_at', { ascending: false });
+
+      if (!data || data.length === 0) {
+        // Register current browser session
+        const browserLabel = navigator.userAgent.includes('Chrome')
+          ? 'Chrome Browser'
+          : navigator.userAgent.includes('Firefox')
+          ? 'Firefox Browser'
+          : navigator.userAgent.includes('Safari')
+          ? 'Safari Browser'
+          : 'Web Browser';
+        await (supabase as unknown as {
+          from: (t: string) => { insert: (v: Record<string, unknown>) => Promise<unknown> };
+        })
+          .from('user_sessions')
+          .insert({
+            user_id: user!.id,
+            device_name: browserLabel,
+            platform: 'web',
+            user_agent: navigator.userAgent.slice(0, 200),
+          });
+        const { data: refreshed } = await db
+          .from('user_sessions')
+          .select('id, device_name, platform, last_active_at, created_at')
+          .eq('user_id', user!.id)
+          .is('revoked_at', null)
+          .order('last_active_at', { ascending: false });
+        return refreshed || [];
+      }
+      return data;
+    },
+  });
+
+  const handleRevokeSession = async (sessionId: string) => {
+    try {
+      await (supabase as unknown as {
+        from: (t: string) => { update: (v: Record<string, unknown>) => { eq: (c: string, v: string) => Promise<unknown> } };
+      })
+        .from('user_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('id', sessionId);
+      toast.success('Device session revoked');
+      void refetchSessions();
+    } catch {
+      toast.error('Failed to revoke session');
+    }
+  };
+
+  const handleAvatarUpload = async (file: File) => {
+    if (!user?.id) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Avatar image must be 5 MB or smaller');
+      return;
+    }
+    setUploadingAvatar(true);
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${user.id}/${Date.now()}-${safeName}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('avatars')
+        .upload(path, file, { contentType: file.type, upsert: true });
+      if (uploadErr) throw uploadErr;
+
+      const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
+      const publicUrl = pub.publicUrl;
+      form.setValue('avatarUrl', publicUrl);
+
+      const updated = await authService.updateProfile(user.id, { avatar_url: publicUrl });
+      if (updated) setProfile(updated);
+      toast.success('Profile photo uploaded successfully');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload avatar');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
 
   const { data: blockedUsers = [], refetch: refetchBlocked } = useQuery({
     queryKey: ['blocked-users', user?.id],
@@ -167,15 +274,15 @@ export function ProfileSettingsPage() {
                     <input
                       id="avatar-upload"
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/gif,image/webp"
                       className="sr-only"
+                      disabled={uploadingAvatar}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) {
-                          const fakeUrl = URL.createObjectURL(file);
-                          form.setValue('avatarUrl', fakeUrl);
-                          toast.info('Selected local photo (placeholder URL)');
+                          void handleAvatarUpload(file);
                         }
+                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -432,6 +539,74 @@ export function ProfileSettingsPage() {
                 ))}
               </div>
             )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Language & Active Sessions */}
+      <Card className="border-border shadow-xs">
+        <CardHeader>
+          <CardTitle className="text-lg flex items-center gap-2">
+            <Globe className="h-5 w-5 text-primary" />
+            <span>Language & Active Devices</span>
+          </CardTitle>
+          <CardDescription>
+            Choose your preferred interface language and manage active signed-in devices.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg border border-border">
+            <div>
+              <p className="text-sm font-semibold">Interface Language</p>
+              <p className="text-xs text-muted-foreground">
+                Switch between English, Hindi (हिंदी), and Marathi (मराठी).
+              </p>
+            </div>
+            <Select value={lang} onValueChange={(v) => {
+              setLang(v as SupportedLanguage);
+              toast.success('Language preference updated');
+            }}>
+              <SelectTrigger className="w-44 h-9 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="hi">हिंदी (Hindi)</SelectItem>
+                <SelectItem value="mr">मराठी (Marathi)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold flex items-center gap-1.5">
+                <Monitor className="h-4 w-4 text-primary" />
+                <span>Active Sessions ({activeSessions.length})</span>
+              </h4>
+            </div>
+            <div className="divide-y divide-border border border-border rounded-lg overflow-hidden">
+              {activeSessions.map((sess) => (
+                <div key={sess.id} className="p-3 bg-card flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">
+                      {sess.device_name} <span className="text-xs uppercase text-muted-foreground">({sess.platform})</span>
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Last active: {new Date(sess.last_active_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-xs text-destructive hover:bg-destructive/10 gap-1 shrink-0"
+                    onClick={() => void handleRevokeSession(sess.id)}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
           </div>
         </CardContent>
       </Card>

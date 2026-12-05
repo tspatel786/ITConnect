@@ -5,6 +5,7 @@ import { MessageSquare, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
+import { insertMentions } from '@/services/message-receipts.service';
 import type { Message } from '@/types';
 import {
   Sheet,
@@ -26,6 +27,7 @@ export interface ThreadParentMessage {
   channel_id?: string | null;
   group_id?: string | null;
   conversation_id?: string | null;
+  personal_chat_id?: string | null;
   sender?: {
     id: string;
     full_name: string | null;
@@ -110,16 +112,28 @@ export function ThreadDrawer({ parentMessage, onClose }: ThreadDrawerProps) {
   const sendReplyMutation = useMutation({
     mutationFn: async (content: string) => {
       if (!parentMessage || !user) throw new Error('Missing context');
-      const { error } = await supabase.from('messages').insert({
-        channel_id: parentMessage.channel_id ?? null,
-        group_id: parentMessage.group_id ?? null,
-        conversation_id: parentMessage.conversation_id ?? null,
-        parent_id: parentMessage.id,
-        sender_id: user.id,
-        content,
-        type: 'text',
-      });
+      const { data: inserted, error } = await supabase
+        .from('messages')
+        .insert({
+          channel_id: parentMessage.channel_id ?? null,
+          group_id: parentMessage.group_id ?? null,
+          conversation_id: parentMessage.conversation_id ?? null,
+          personal_chat_id: parentMessage.personal_chat_id ?? null,
+          parent_id: parentMessage.id,
+          sender_id: user.id,
+          content,
+          type: 'text',
+        } as unknown as never)
+        .select('id')
+        .single();
       if (error) throw error;
+      if (inserted && typeof inserted === 'object' && 'id' in inserted) {
+        insertMentions((inserted as { id: string }).id, content, {
+          channelId: parentMessage.channel_id ?? undefined,
+          conversationId: parentMessage.conversation_id ?? undefined,
+          personalChatId: parentMessage.personal_chat_id ?? undefined,
+        }).catch(console.error);
+      }
     },
     onSuccess: () => {
       setReplyText('');

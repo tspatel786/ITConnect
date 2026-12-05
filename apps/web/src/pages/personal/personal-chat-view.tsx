@@ -26,6 +26,10 @@ import {
   Phone,
   Video,
   Search,
+  Pin,
+  Star,
+  Timer,
+  VolumeX,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
@@ -42,6 +46,7 @@ import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread
 import { WhatsAppDeleteModal } from '@/components/chat/whatsapp-delete-modal';
 import { WhatsAppCallModal } from '@/components/chat/whatsapp-call-modal';
 import { WhatsAppContactInfoDrawer } from '@/components/chat/whatsapp-contact-info-drawer';
+import { PinnedMessagesDialog } from '@/components/chat/pinned-messages-dialog';
 import { callSignalingService } from '@/services/call-signaling.service';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
@@ -50,6 +55,8 @@ import {
   getReceiptsForMessages,
   subscribeToReceipts,
   insertMentions,
+  pinMessage,
+  starMessage,
   type ReceiptStatus,
 } from '@/services/message-receipts.service';
 import type { MessageReaction } from '@/types';
@@ -142,10 +149,11 @@ export function PersonalChatView() {
   const [reportReason, setReportReason] = useState('Spam or unsolicited messages');
   const [isReporting, setIsReporting] = useState(false);
 
-  // WhatsApp Calls & Info Drawer & In-chat Search
+  // WhatsApp Calls & Info Drawer & In-chat Search & Pinned
   const [activeCall, setActiveCall] = useState<'audio' | 'video' | null>(null);
   const [currentCallId, setCurrentCallId] = useState<string | null>(null);
   const [showContactDrawer, setShowContactDrawer] = useState(false);
+  const [showPinnedDialog, setShowPinnedDialog] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -270,7 +278,14 @@ export function PersonalChatView() {
   }, [chatId, user?.id, queryClient]);
 
   const messages = useMemo(() => {
-    let list = rawMessages.filter((m) => !deletedForMeIds.has(m.id)).reverse();
+    const now = Date.now();
+    let list = rawMessages
+      .filter((m) => !deletedForMeIds.has(m.id))
+      .filter((m) => {
+        const exp = (m as unknown as { expires_at?: string | null }).expires_at;
+        return !exp || new Date(exp).getTime() > now;
+      })
+      .reverse();
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       list = list.filter((m) => m.content.toLowerCase().includes(q));
@@ -375,7 +390,13 @@ export function PersonalChatView() {
           : 'file'
         : 'text');
 
-      const msg = await personalChatService.sendMessage(chatId, user.id, body, type);
+      const msg = await personalChatService.sendMessage(
+        chatId,
+        user.id,
+        body,
+        type,
+        activeChat?.disappearing_seconds
+      );
       if (body) {
         insertMentions(msg.id, body, { personalChatId: chatId }).catch(console.error);
       }
@@ -514,6 +535,37 @@ export function PersonalChatView() {
       void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
+  const handleSetDisappearing = async (seconds: number) => {
+    if (!chatId) return;
+    try {
+      await personalChatService.updateDisappearingTimer(chatId, seconds);
+      void queryClient.invalidateQueries({ queryKey: ['personal-chat-details', chatId] });
+      void queryClient.invalidateQueries({ queryKey: ['personal-chats', user?.id] });
+      toast.success(
+        seconds === 0
+          ? 'Disappearing messages turned off'
+          : seconds === 86400
+          ? 'Messages will disappear after 24 hours'
+          : 'Messages will disappear after 7 days'
+      );
+    } catch {
+      toast.error('Failed to update disappearing messages timer');
+    }
+  };
+
+  const handleToggleMute = async () => {
+    if (!chatId || !user?.id) return;
+    const nextMuted = !activeChat?.is_muted;
+    try {
+      await personalChatService.toggleMuteChat(chatId, user.id, nextMuted);
+      void queryClient.invalidateQueries({ queryKey: ['personal-chat-details', chatId] });
+      void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+      toast.success(nextMuted ? 'Notifications muted for this chat' : 'Notifications unmuted');
+    } catch {
+      toast.error('Failed to update mute setting');
     }
   };
 
@@ -663,6 +715,16 @@ export function PersonalChatView() {
           <Button
             variant="ghost"
             size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground hidden sm:inline-flex"
+            title="Pinned messages"
+            onClick={() => setShowPinnedDialog(true)}
+          >
+            <Pin className="h-4 w-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
             className="h-8 w-8 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 hidden sm:inline-flex"
             title="End-to-End Encryption & Security"
             onClick={() => setShowSecurityDialog(true)}
@@ -679,6 +741,29 @@ export function PersonalChatView() {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setShowContactDrawer(true)}>
                 Contact info
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setShowPinnedDialog(true)}>
+                <Pin className="h-4 w-4 mr-2" />
+                Pinned messages
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleToggleMute()}>
+                <VolumeX className="h-4 w-4 mr-2" />
+                {activeChat?.is_muted ? 'Unmute notifications' : 'Mute notifications'}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  const curr = activeChat?.disappearing_seconds || 0;
+                  const next = curr === 0 ? 86400 : curr === 86400 ? 604800 : 0;
+                  void handleSetDisappearing(next);
+                }}
+              >
+                <Timer className="h-4 w-4 mr-2" />
+                Disappearing:{' '}
+                {activeChat?.disappearing_seconds === 86400
+                  ? '24h (tap for 7d)'
+                  : activeChat?.disappearing_seconds === 604800
+                  ? '7d (tap to turn off)'
+                  : 'Off (tap for 24h)'}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -881,6 +966,33 @@ export function PersonalChatView() {
                         title="Copy"
                       >
                         <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-amber-500"
+                        onClick={() => {
+                          setActiveActionMsgId(null);
+                          void starMessage(msg.id).then(() => toast.success('Message starred'));
+                        }}
+                        title="Star message"
+                      >
+                        <Star className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-primary"
+                        onClick={() => {
+                          setActiveActionMsgId(null);
+                          void pinMessage(msg.id, { personalChatId: chatId }).then(() => {
+                            void queryClient.invalidateQueries({ queryKey: ['pinned-messages', chatId] });
+                            toast.success('Message pinned');
+                          });
+                        }}
+                        title="Pin message"
+                      >
+                        <Pin className="h-3.5 w-3.5" />
                       </Button>
                       {isMe && (
                         <Button
@@ -1191,6 +1303,13 @@ export function PersonalChatView() {
           </div>
         )}
       </div>
+
+      <PinnedMessagesDialog
+        open={showPinnedDialog}
+        onOpenChange={setShowPinnedDialog}
+        context={{ personalChatId: chatId }}
+        title={`Pinned in ${title}`}
+      />
 
       <ThreadDrawer parentMessage={threadParent} onClose={() => setThreadParent(null)} />
 

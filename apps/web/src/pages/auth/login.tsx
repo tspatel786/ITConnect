@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Loader2, Mail, KeyRound, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { authService } from '@/services/auth.service';
@@ -29,7 +29,14 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectTarget = (location.state as { from?: { pathname?: string } })?.from?.pathname || '/w/default';
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite');
+  const redirectParam = searchParams.get('redirect');
+  const redirectTarget =
+    (inviteToken ? `/invite/${inviteToken}` : null) ||
+    redirectParam ||
+    (location.state as { from?: { pathname?: string } })?.from?.pathname ||
+    '/w/default';
   const [loginMode, setLoginMode] = useState<'password' | 'email-otp'>('password');
   const [isLoading, setIsLoading] = useState(false);
 
@@ -310,7 +317,10 @@ export function LoginPage() {
 
       <CardFooter className="flex justify-center border-t border-border pt-4 text-xs text-muted-foreground">
         Don&apos;t have an account?{' '}
-        <Link to="/register" className="ml-1 text-primary font-semibold hover:underline">
+        <Link
+          to={`/register${location.search}`}
+          className="ml-1 text-primary font-semibold hover:underline"
+        >
           Sign up
         </Link>
       </CardFooter>

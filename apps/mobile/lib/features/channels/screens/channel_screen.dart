@@ -28,16 +28,56 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
   final _scrollController = ScrollController();
   bool _isSending = false;
   int _lastCount = 0;
+  List<Map<String, dynamic>> _members = [];
+  List<Map<String, dynamic>> _mentionSuggestions = [];
 
   @override
   void initState() {
     super.initState();
+    _loadMembers();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final user = ref.read(currentUserProvider);
       if (user != null) {
         ChannelRepository().markChannelRead(widget.channelId, user.id);
       }
     });
+  }
+
+  Future<void> _loadMembers() async {
+    try {
+      final members = await ChannelRepository().getChannelMembers(widget.channelId);
+      if (mounted) setState(() => _members = members);
+    } catch (_) {}
+  }
+
+  void _onComposerChanged(String val) {
+    final match = RegExp(r'@([a-zA-Z0-9_]*)$').firstMatch(val);
+    if (match == null) {
+      if (_mentionSuggestions.isNotEmpty) {
+        setState(() => _mentionSuggestions = []);
+      }
+      return;
+    }
+    final q = (match.group(1) ?? '').toLowerCase();
+    final filtered = _members.where((m) {
+      final p = m['profiles'] as Map<String, dynamic>?;
+      final name = (p?['full_name'] as String? ?? '').toLowerCase();
+      return name.contains(q);
+    }).take(5).toList();
+    setState(() => _mentionSuggestions = filtered);
+  }
+
+  void _insertMention(String name) {
+    final handle = name.replaceAll(RegExp(r'\s+'), '_');
+    final updated = _messageController.text.replaceFirst(
+      RegExp(r'@([a-zA-Z0-9_]*)$'),
+      '@$handle ',
+    );
+    _messageController.text = updated;
+    _messageController.selection = TextSelection.fromPosition(
+      TextPosition(offset: updated.length),
+    );
+    setState(() => _mentionSuggestions = []);
   }
 
   @override
@@ -143,6 +183,91 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
     } catch (_) {}
   }
 
+  Future<void> _pinMessage(String messageId) async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    try {
+      await Supabase.instance.client.from('pinned_messages').insert({
+        'message_id': messageId,
+        'channel_id': widget.channelId,
+        'pinned_by': user.id,
+      });
+      if (mounted) context.showSnackBar('Message pinned');
+    } catch (e) {
+      if (mounted) context.showSnackBar('Failed to pin: $e', isError: true);
+    }
+  }
+
+  void _showPinnedMessagesSheet() async {
+    final rows = await Supabase.instance.client
+        .from('pinned_messages')
+        .select('id, message_id, created_at, messages(id, content, created_at, profiles(full_name))')
+        .eq('channel_id', widget.channelId)
+        .order('created_at', ascending: false);
+
+    if (!mounted) return;
+    final pinned = List<Map<String, dynamic>>.from(rows);
+
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(Icons.push_pin_rounded, color: AppColors.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Pinned Messages (${pinned.length})',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            if (pinned.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('No pinned messages yet.', style: TextStyle(color: AppColors.textSecondary)),
+              )
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: pinned.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, idx) {
+                    final item = pinned[idx];
+                    final msg = item['messages'] as Map<String, dynamic>?;
+                    final sender = msg?['profiles'] as Map<String, dynamic>?;
+                    return ListTile(
+                      title: Text(sender?['full_name'] as String? ?? 'Member',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      subtitle: Text(msg?['content'] as String? ?? ''),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline, color: AppColors.error, size: 18),
+                        onPressed: () async {
+                          await Supabase.instance.client
+                              .from('pinned_messages')
+                              .delete()
+                              .eq('id', item['id'] as String);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) context.showSnackBar('Unpinned message');
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showMembersSheet() async {
     final members = await ChannelRepository().getChannelMembers(widget.channelId);
     if (!mounted) return;
@@ -235,6 +360,11 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
           error: (_, __) => const Text('Channel'),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.push_pin_outlined),
+            tooltip: 'Pinned Messages',
+            onPressed: _showPinnedMessagesSheet,
+          ),
           IconButton(
             icon: const Icon(Icons.info_outline_rounded),
             tooltip: 'Channel Members',
@@ -355,6 +485,30 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
             ),
           ),
 
+          // @Mention Autocomplete Overlay
+          if (_mentionSuggestions.isNotEmpty)
+            Container(
+              constraints: const BoxConstraints(maxHeight: 160),
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardColor,
+                border: const Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _mentionSuggestions.length,
+                itemBuilder: (_, idx) {
+                  final p = _mentionSuggestions[idx]['profiles'] as Map<String, dynamic>?;
+                  final name = p?['full_name'] as String? ?? 'Member';
+                  return ListTile(
+                    dense: true,
+                    leading: UserAvatar(radius: 14, name: name, avatarUrl: p?['avatar_url'] as String?),
+                    title: Text(name, style: const TextStyle(fontSize: 13)),
+                    onTap: () => _insertMention(name),
+                  );
+                },
+              ),
+            ),
+
           // Message Composer
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -378,9 +532,10 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
                       maxLines: null,
                       keyboardType: TextInputType.multiline,
                       textInputAction: TextInputAction.send,
+                      onChanged: _onComposerChanged,
                       onSubmitted: (_) => _sendMessage(),
                       decoration: const InputDecoration(
-                        hintText: 'Message channel...',
+                        hintText: 'Message channel... (@ to mention)',
                         isDense: true,
                         contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       ),
@@ -446,6 +601,14 @@ class _ChannelScreenState extends ConsumerState<ChannelScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 _showThreadBottomSheet(message);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.push_pin_outlined),
+              title: const Text('Pin message'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pinMessage(message.id as String);
               },
             ),
             if (isMe) ...[

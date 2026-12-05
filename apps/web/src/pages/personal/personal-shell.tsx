@@ -10,7 +10,10 @@ import {
   Search,
   AtSign,
   Sparkles,
+  Pin,
+  VolumeX,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useWorkspaceStore } from '@/stores/workspace-store';
@@ -20,6 +23,7 @@ import { personalChatService } from '@/services/personal-chat.service';
 import { NewPersonalChatModal } from './new-personal-chat-modal';
 import { SetUsernameModal } from '@/components/modals/set-username-modal';
 import { IncomingCallListener } from '@/components/chat/incoming-call-listener';
+import { StoriesStrip } from '@/components/chat/stories-strip';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -238,6 +242,9 @@ export function PersonalShell() {
           </div>
         </div>
 
+        {/* 24-Hour Status / Stories Strip */}
+        <StoriesStrip />
+
         {/* Chat List (WhatsApp Style) */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2">
           {isLoading ? (
@@ -262,39 +269,65 @@ export function PersonalShell() {
                 const username = c.other_user?.username ? `@${c.other_user.username}` : null;
                 const active = chatId === c.id;
                 return (
-                  <Link
+                  <div
                     key={c.id}
-                    to={`/personal/${c.id}`}
                     className={cn(
-                      'flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors',
+                      'group flex items-center gap-2 rounded-xl px-2.5 py-2.5 transition-colors',
                       active ? 'bg-emerald-500/15 text-foreground font-medium' : 'hover:bg-accent/60'
                     )}
                   >
-                    <Avatar className="h-10 w-10 shrink-0 border border-border">
-                      <AvatarImage src={c.other_user?.avatar_url || ''} />
-                      <AvatarFallback className="text-xs font-semibold bg-emerald-600/10 text-emerald-600">
-                        {name.substring(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-sm font-semibold truncate">{name}</span>
-                        {c.unread_count > 0 && (
-                          <Badge className="h-4 px-1.5 text-[10px] bg-emerald-600">{c.unread_count}</Badge>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between gap-1 mt-0.5">
-                        <p className="text-xs text-muted-foreground truncate flex-1">
-                          {c.last_message?.content || (username ? username : 'Start conversation')}
-                        </p>
-                        {username && (
-                          <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                            {username}
+                    <Link
+                      to={`/personal/${c.id}`}
+                      className="flex items-center gap-3 min-w-0 flex-1"
+                    >
+                      <Avatar className="h-10 w-10 shrink-0 border border-border">
+                        <AvatarImage src={c.other_user?.avatar_url || ''} />
+                        <AvatarFallback className="text-xs font-semibold bg-emerald-600/10 text-emerald-600">
+                          {name.substring(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-sm font-semibold truncate flex items-center gap-1">
+                            {c.is_pinned && <Pin className="h-3 w-3 text-emerald-600 shrink-0" />}
+                            {c.is_muted && <VolumeX className="h-3 w-3 text-muted-foreground shrink-0" />}
+                            <span className="truncate">{name}</span>
                           </span>
-                        )}
+                          {c.unread_count > 0 && (
+                            <Badge className="h-4 px-1.5 text-[10px] bg-emerald-600">{c.unread_count}</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-1 mt-0.5">
+                          <p className="text-xs text-muted-foreground truncate flex-1">
+                            {c.last_message?.content || (username ? username : 'Start conversation')}
+                          </p>
+                          {username && (
+                            <span className="text-[10px] text-muted-foreground font-mono shrink-0">
+                              {username}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </Link>
+                    </Link>
+                    <button
+                      type="button"
+                      title={c.is_pinned ? 'Unpin chat' : 'Pin chat'}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (!user?.id) return;
+                        void personalChatService.togglePinChat(c.id, user.id, !c.is_pinned).then(() => {
+                          void queryClient.invalidateQueries({ queryKey: ['personal-chats', user.id] });
+                          toast.success(c.is_pinned ? 'Chat unpinned' : 'Chat pinned');
+                        });
+                      }}
+                      className={cn(
+                        'p-1 rounded hover:bg-background text-muted-foreground hover:text-foreground shrink-0',
+                        c.is_pinned ? 'opacity-100 text-emerald-600' : 'opacity-0 group-hover:opacity-100'
+                      )}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 );
               })}
             </div>

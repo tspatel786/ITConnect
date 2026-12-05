@@ -8,8 +8,10 @@ const corsHeaders = {
 
 interface SendInvitationPayload {
   email: string;
-  org_id: string;
+  org_id?: string;
+  orgId?: string;
   workspace_id?: string;
+  workspaceId?: string;
   role?: string;
 }
 
@@ -49,7 +51,10 @@ serve(async (req: Request) => {
     }
 
     const payload: SendInvitationPayload = await req.json();
-    const { email, org_id, workspace_id, role = "member" } = payload;
+    const email = payload.email?.toLowerCase().trim();
+    const org_id = payload.org_id || payload.orgId;
+    const workspace_id = payload.workspace_id || payload.workspaceId;
+    const role = payload.role || "member";
 
     if (!email || !org_id) {
       return new Response(JSON.stringify({ error: "email and org_id are required" }), {
@@ -119,32 +124,44 @@ serve(async (req: Request) => {
 
     // Send invitation email if Resend API key is configured
     let emailSent = false;
+    let emailError: string | null = null;
     if (resendApiKey) {
-      const emailRes = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${resendApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: emailFrom,
-          to: [email],
-          subject: `You have been invited to join ${orgData.name} on ITConnect`,
-          html: `
-            <h2>You're invited to join ${orgData.name}!</h2>
-            <p>You have been invited to join the <strong>${orgData.name}</strong> organization on ITConnect as a ${role}.</p>
-            <p style="margin: 24px 0;">
-              <a href="${invitationLink}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
-                Accept Invitation
-              </a>
-            </p>
-            <p style="color: #64748b; font-size: 14px;">This invitation link will expire in 7 days.</p>
-            <p style="color: #64748b; font-size: 14px;">Or paste this link into your browser: <br>${invitationLink}</p>
-          `,
-        }),
-      });
+      try {
+        const emailRes = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${resendApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: emailFrom,
+            to: [email],
+            subject: `You have been invited to join ${orgData.name} on ITConnect`,
+            html: `
+              <h2>You're invited to join ${orgData.name}!</h2>
+              <p>You have been invited to join the <strong>${orgData.name}</strong> organization on ITConnect as a ${role}.</p>
+              <p style="margin: 24px 0;">
+                <a href="${invitationLink}" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
+                  Accept Invitation
+                </a>
+              </p>
+              <p style="color: #64748b; font-size: 14px;">This invitation link will expire in 7 days.</p>
+              <p style="color: #64748b; font-size: 14px;">Or paste this link into your browser: <br>${invitationLink}</p>
+            `,
+          }),
+        });
 
-      emailSent = emailRes.ok;
+        emailSent = emailRes.ok;
+        if (!emailRes.ok) {
+          emailError = await emailRes.text();
+          console.error("Resend error:", emailError);
+        }
+      } catch (err) {
+        emailError = (err as Error).message;
+        console.error("Resend error:", err);
+      }
+    } else {
+      emailError = "RESEND_API_KEY is not configured in Supabase Secrets";
     }
 
     return new Response(
@@ -153,6 +170,7 @@ serve(async (req: Request) => {
         invitation,
         invitationLink,
         emailSent,
+        warning: emailError,
       }),
       {
         status: 200,

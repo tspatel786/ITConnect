@@ -1,5 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/utils/validators.dart';
@@ -59,6 +64,107 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
     } catch (e) {
       if (mounted) context.showSnackBar('Failed to unblock: $e', isError: true);
+    }
+  }
+
+  Future<void> _pickAndUploadAvatar() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 800, imageQuality: 85);
+      if (picked == null) return;
+      setState(() => _isLoading = true);
+      final bytes = await picked.readAsBytes();
+      final ext = picked.name.contains('.') ? picked.name.split('.').last : 'jpg';
+      await ref.read(profileServiceProvider).uploadAvatar(
+        userId: user.id,
+        bytes: bytes,
+        fileExtension: ext,
+      );
+      ref.invalidate(currentProfileProvider);
+      if (mounted) context.showSnackBar('Avatar uploaded successfully');
+    } catch (e) {
+      if (mounted) context.showSnackBar('Avatar upload failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _exportPersonalData(Profile? profile) {
+    final user = ref.read(currentUserProvider);
+    if (user == null || profile == null) return;
+    final payload = {
+      'user': {
+        'id': user.id,
+        'email': user.email,
+        'full_name': profile.fullName,
+        'username': profile.username,
+        'about': profile.about,
+        'status_message': profile.statusMessage,
+        'phone': profile.phone,
+        'created_at': profile.createdAt.toIso8601String(),
+        'exported_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      'export_version': '1.0',
+      'compliance': 'DPDP Act',
+    };
+    final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Personal Data Export (DPDP)'),
+        content: SingleChildScrollView(
+          child: SelectableText(jsonStr, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: jsonStr));
+              Navigator.pop(dCtx);
+              context.showSnackBar('DPDP JSON export copied to clipboard');
+            },
+            child: const Text('Copy JSON'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteAccount() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Delete Account'),
+        content: const Text('Are you sure you want to permanently erase your personal identity and sign out?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await Supabase.instance.client.from('profiles').update({
+        'full_name': 'Deleted User',
+        'username': null,
+        'phone': null,
+        'about': null,
+        'status_message': null,
+        'avatar_url': null,
+      }).eq('id', user.id);
+      await ref.read(authServiceProvider).signOut();
+      if (mounted) context.go('/login');
+    } catch (e) {
+      if (mounted) context.showSnackBar('Failed to delete account: $e', isError: true);
     }
   }
 
@@ -164,9 +270,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       showStatus: true,
                     ),
                     InkWell(
-                      onTap: () {
-                        context.showSnackBar('Choose avatar from gallery or camera');
-                      },
+                      onTap: _isLoading ? null : _pickAndUploadAvatar,
                       child: Container(
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
@@ -384,6 +488,54 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             );
                           },
                         ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                // DPDP Compliance Card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardColor,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.withOpacity(0.2)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.shield_outlined, size: 20, color: AppColors.primary),
+                          SizedBox(width: 8),
+                          Text(
+                            'Data Rights (DPDP Act)',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () => _exportPersonalData(currentProfile),
+                              icon: const Icon(Icons.download_rounded, size: 18),
+                              label: const Text('Export JSON'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _deleteAccount,
+                              icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.error),
+                              label: const Text('Delete Account', style: TextStyle(color: AppColors.error)),
+                              style: OutlinedButton.styleFrom(side: const BorderSide(color: AppColors.error)),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

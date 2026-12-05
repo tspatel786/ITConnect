@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -39,6 +39,83 @@ export function SuperAdminDashboard({ initialTab = 'overview' }: SuperAdminDashb
   const [searchOrg, setSearchOrg] = useState('');
   const [searchUser, setSearchUser] = useState('');
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // 0. Global Audit Logs & Maintenance State
+  const { data: globalAuditLogs = [] } = useQuery({
+    queryKey: ['super-admin-audit-logs'],
+    enabled: activeTab === 'audit',
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error) return [];
+      return data || [];
+    },
+  });
+
+  const { data: maintenanceSetting, refetch: refetchMaintenance } = useQuery({
+    queryKey: ['platform-maintenance'],
+    queryFn: async () => {
+      const { data } = await (supabase as unknown as {
+        from: (t: string) => {
+          select: (c: string) => {
+            eq: (c: string, v: string) => {
+              maybeSingle: () => Promise<{ data: { value?: { enabled?: boolean } } | null }>;
+            };
+          };
+        };
+      })
+        .from('platform_settings')
+        .select('value')
+        .eq('key', 'maintenance_mode')
+        .maybeSingle();
+      return Boolean(data?.value?.enabled);
+    },
+  });
+
+  const handleToggleMaintenance = async () => {
+    const nextVal = !maintenanceSetting;
+    try {
+      const { error } = await (supabase as unknown as {
+        from: (t: string) => {
+          upsert: (v: Record<string, unknown>, o: { onConflict: string }) => Promise<{ error: unknown }>;
+        };
+      })
+        .from('platform_settings')
+        .upsert(
+          {
+            key: 'maintenance_mode',
+            value: { enabled: nextVal, message: 'Scheduled maintenance in progress.' },
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        );
+      if (error) throw error;
+      toast.success(nextVal ? 'Platform maintenance mode enabled' : 'Platform maintenance mode disabled');
+      void refetchMaintenance();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update maintenance setting');
+    }
+  };
+
+  const handleEmergencyRevoke = async () => {
+    if (!window.confirm('Revoke all active user device sessions across the platform?')) return;
+    try {
+      const { data, error } = await (supabase as unknown as {
+        rpc: (fn: string) => Promise<{ data: number | null; error: unknown }>;
+      }).rpc('revoke_all_user_sessions');
+      if (error) throw error;
+      toast.success(`Revoked ${data ?? 0} active session(s) across the platform`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to revoke sessions');
+    }
+  };
 
   // 1. Fetch Platform KPIs
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = useQuery({
@@ -256,6 +333,7 @@ export function SuperAdminDashboard({ initialTab = 'overview' }: SuperAdminDashb
           <TabsTrigger value="organizations" className="text-xs">Organizations ({organizations.length})</TabsTrigger>
           <TabsTrigger value="users" className="text-xs">Global Users ({users.length})</TabsTrigger>
           <TabsTrigger value="billing" className="text-xs">Plans & Limits</TabsTrigger>
+          <TabsTrigger value="audit" className="text-xs">Audit Logs</TabsTrigger>
           <TabsTrigger value="settings" className="text-xs">System Settings</TabsTrigger>
         </TabsList>
 
@@ -534,7 +612,52 @@ export function SuperAdminDashboard({ initialTab = 'overview' }: SuperAdminDashb
           </div>
         </TabsContent>
 
-        {/* Tab 5: System Settings */}
+        {/* Tab 5: Global Audit Logs */}
+        <TabsContent value="audit" className="space-y-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-semibold">Global Platform Audit Logs</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {globalAuditLogs.length === 0 ? (
+                <EmptyState
+                  icon={<Activity className="h-6 w-6" />}
+                  title="No audit events recorded"
+                  description="Administrative actions across organizations will appear here."
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="border-b border-border text-muted-foreground font-semibold">
+                      <tr>
+                        <th className="py-2 px-3">Time</th>
+                        <th className="py-2 px-3">Action</th>
+                        <th className="py-2 px-3">Entity</th>
+                        <th className="py-2 px-3">Org ID</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {globalAuditLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-muted/40">
+                          <td className="py-2.5 px-3 text-muted-foreground">
+                            {new Date(log.created_at).toLocaleString()}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono">{log.action}</td>
+                          <td className="py-2.5 px-3">{log.entity_type}</td>
+                          <td className="py-2.5 px-3 font-mono text-muted-foreground">
+                            {log.org_id?.slice(0, 8)}...
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 6: System Settings */}
         <TabsContent value="settings" className="space-y-4">
           <Card>
             <CardHeader className="pb-3">
@@ -546,17 +669,21 @@ export function SuperAdminDashboard({ initialTab = 'overview' }: SuperAdminDashb
                   <p className="font-semibold text-sm">System Maintenance Mode</p>
                   <p className="text-muted-foreground">Restricts platform access to platform admins only during updates.</p>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => toast.info('Maintenance mode toggle requires root approval')}>
-                  Enable Maintenance
+                <Button
+                  variant={maintenanceSetting ? 'destructive' : 'outline'}
+                  size="sm"
+                  onClick={() => void handleToggleMaintenance()}
+                >
+                  {maintenanceSetting ? 'Disable Maintenance' : 'Enable Maintenance'}
                 </Button>
               </div>
 
               <div className="flex items-center justify-between p-3 rounded-lg border border-border bg-card">
                 <div>
                   <p className="font-semibold text-sm">Emergency Session Revocation</p>
-                  <p className="text-muted-foreground">Revoke all active client refresh tokens in case of security incident.</p>
+                  <p className="text-muted-foreground">Revoke all active client device sessions in case of security incident.</p>
                 </div>
-                <Button variant="destructive" size="sm" onClick={() => toast.info('Emergency revoke primed')}>
+                <Button variant="destructive" size="sm" onClick={() => void handleEmergencyRevoke()}>
                   Revoke All Sessions
                 </Button>
               </div>

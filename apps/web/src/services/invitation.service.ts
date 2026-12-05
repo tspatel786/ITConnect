@@ -15,6 +15,12 @@ export interface InvitationWithDetails extends Invitation {
   workspace?: Workspace | null;
 }
 
+export interface CreateInvitationResult extends Invitation {
+  emailSent?: boolean;
+  warning?: string;
+  invitationLink?: string;
+}
+
 export const invitationService = {
   async getInvitations(orgId: string): Promise<InvitationWithDetails[]> {
     const { data, error } = await supabase
@@ -44,59 +50,63 @@ export const invitationService = {
     email,
     role,
     invitedBy,
-  }: CreateInvitationParams): Promise<Invitation> {
+  }: CreateInvitationParams): Promise<CreateInvitationResult> {
+    const trimmedEmail = email.trim().toLowerCase();
+    const validWsId = workspaceId && workspaceId !== 'default' && workspaceId !== 'none' ? workspaceId : null;
+
+    // 1. Try send-invitation Edge Function first to attempt actual email dispatch
+    try {
+      const res = await supabase.functions.invoke('send-invitation', {
+        body: {
+          org_id: orgId,
+          orgId: orgId,
+          workspace_id: validWsId,
+          workspaceId: validWsId,
+          email: trimmedEmail,
+          role,
+        },
+      });
+
+      if (!res.error && res.data?.invitation) {
+        return {
+          ...res.data.invitation,
+          emailSent: Boolean(res.data.emailSent),
+          warning: res.data.warning,
+          invitationLink: res.data.invitationLink,
+        };
+      }
+    } catch (edgeErr) {
+      console.warn('send-invitation Edge Function error, falling back to direct DB upsert:', edgeErr);
+    }
+
+    // 2. Direct DB fallback
     const token = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    try {
-      const { data, error } = await supabase
-        .from('invitations')
-        .insert({
+    const { data, error } = await supabase
+      .from('invitations')
+      .upsert(
+        {
           org_id: orgId,
-          workspace_id: workspaceId,
-          email: email.trim().toLowerCase(),
+          workspace_id: validWsId,
+          email: trimmedEmail,
           role,
           token,
           invited_by: invitedBy,
           status: 'pending',
           expires_at: expiresAt,
-        })
-        .select()
-        .single();
-
-      if (!error && data) return data;
-      throw error;
-    } catch (dbErr) {
-      // Fallback to send-invitation Edge Function (bypasses RLS via service role)
-      const res = await supabase.functions.invoke('send-invitation', {
-        body: {
-          orgId,
-          workspaceId,
-          email: email.trim().toLowerCase(),
-          role,
         },
-      });
-      if (res.data?.invitation) {
-        return res.data.invitation;
-      }
-      if (res.data?.token || res.data?.inviteUrl) {
-        const returnedToken = res.data.token || res.data.inviteUrl.split('/').pop();
-        return {
-          id: res.data.invitationId || crypto.randomUUID(),
-          org_id: orgId,
-          workspace_id: workspaceId,
-          email,
-          role,
-          token: returnedToken,
-          invited_by: invitedBy,
-          status: 'pending',
-          expires_at: expiresAt,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        } as unknown as Invitation;
-      }
-      throw dbErr;
-    }
+        { onConflict: 'org_id,email,status' }
+      )
+      .select()
+      .single();
+
+    if (error) throw error;
+    return {
+      ...data,
+      emailSent: false,
+      warning: 'Invitation created. Email not dispatched automatically (RESEND_API_KEY missing or edge function offline). Share the link manually.',
+    };
   },
 
   async revokeInvitation(id: string): Promise<void> {
@@ -133,13 +143,37 @@ export const invitationService = {
   },
 
   async acceptInvitation(token: string, userId: string): Promise<{ orgId: string; workspaceId: string | null }> {
-    // 1. Fetch invitation
+    // 1. Try accept-invitation Edge Function first (handles RLS & default workspace cleanly)
+    try {
+      const res = await supabase.functions.invoke('accept-invitation', {
+        body: { token },
+      });
+      if (!res.error && res.data?.success) {
+        return {
+          orgId: res.data.org_id as string,
+          workspaceId: (res.data.workspace_id as string | null) ?? null,
+        };
+      }
+      if (res.data?.error) {
+        throw new Error(res.data.error as string);
+      }
+    } catch (edgeErr) {
+      if (edgeErr instanceof Error && /expired|invalid/i.test(edgeErr.message)) {
+        throw edgeErr;
+      }
+    }
+
+    // 2. Direct DB fallback
     const invitation = await this.getInvitationByToken(token);
     if (!invitation) {
       throw new Error('Invalid or expired invitation token');
     }
 
-    // 2. Add to org_members if not already a member
+    if (new Date(invitation.expires_at) < new Date()) {
+      throw new Error('This invitation link has expired');
+    }
+
+    // Add to org_members if not already a member
     const { data: existingOrgMember } = await supabase
       .from('org_members')
       .select('id')
@@ -157,18 +191,31 @@ export const invitationService = {
       if (orgMemberError) throw orgMemberError;
     }
 
-    // 3. Add to workspace_members if workspace_id is provided
-    if (invitation.workspace_id) {
+    // Resolve target workspace (explicit or org's default workspace)
+    let targetWorkspaceId = invitation.workspace_id;
+    if (!targetWorkspaceId) {
+      const { data: defaultWs } = await supabase
+        .from('workspaces')
+        .select('id')
+        .eq('org_id', invitation.org_id)
+        .eq('is_default', true)
+        .maybeSingle();
+      if (defaultWs) {
+        targetWorkspaceId = defaultWs.id;
+      }
+    }
+
+    if (targetWorkspaceId) {
       const { data: existingWsMember } = await supabase
         .from('workspace_members')
         .select('id')
-        .eq('workspace_id', invitation.workspace_id)
+        .eq('workspace_id', targetWorkspaceId)
         .eq('user_id', userId)
         .maybeSingle();
 
       if (!existingWsMember) {
         const { error: wsMemberError } = await supabase.from('workspace_members').insert({
-          workspace_id: invitation.workspace_id,
+          workspace_id: targetWorkspaceId,
           user_id: userId,
           role: 'member',
         });
@@ -176,7 +223,7 @@ export const invitationService = {
       }
     }
 
-    // 4. Update invitation status to accepted
+    // Update invitation status to accepted
     const { error: updateError } = await supabase
       .from('invitations')
       .update({ status: 'accepted' })
@@ -188,7 +235,7 @@ export const invitationService = {
 
     return {
       orgId: invitation.org_id,
-      workspaceId: invitation.workspace_id,
+      workspaceId: targetWorkspaceId,
     };
   },
 };

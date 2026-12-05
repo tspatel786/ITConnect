@@ -18,6 +18,8 @@ import {
   MessageSquare,
   Video,
   Phone,
+  Pin,
+  Archive,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -35,12 +37,14 @@ import { EmojiPicker } from '@/components/chat/emoji-picker';
 import { AttachmentList, PendingAttachmentsBar } from '@/components/chat/attachment-list';
 import { ReactionBar } from '@/components/chat/reaction-bar';
 import { ThreadDrawer, type ThreadParentMessage } from '@/components/chat/thread-drawer';
+import { PinnedMessagesDialog } from '@/components/chat/pinned-messages-dialog';
 import { MessageTick } from '@/components/ui/message-tick';
 import { EntityNotFound } from '@/components/layout/entity-not-found';
 import {
   getReceiptsForMessages,
   subscribeToReceipts,
   insertMentions,
+  pinMessage,
   type ReceiptStatus,
 } from '@/services/message-receipts.service';
 import type { Meeting, MessageAttachment, MessageReaction } from '@/types';
@@ -109,6 +113,7 @@ interface MessageActionsProps {
   currentUserId: string;
   onReact: (emoji: string) => void;
   onReply: () => void;
+  onPin: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }
@@ -118,6 +123,7 @@ function MessageActions({
   currentUserId,
   onReact,
   onReply,
+  onPin,
   onEdit,
   onDelete,
 }: MessageActionsProps) {
@@ -147,6 +153,14 @@ function MessageActions({
           </Button>
         </TooltipTrigger>
         <TooltipContent>Reply in thread</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onPin}>
+            <Pin className="h-3.5 w-3.5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Pin message</TooltipContent>
       </Tooltip>
       {isOwn && (
         <>
@@ -187,6 +201,7 @@ interface MessageItemProps {
   replyCount?: number;
   onReact: (messageId: string, emoji: string, hasReacted?: boolean) => void;
   onReply: (message: MessageWithProfile) => void;
+  onPin: (messageId: string) => void;
   onEdit: (message: MessageWithProfile) => void;
   onDelete: (messageId: string) => void;
 }
@@ -201,6 +216,7 @@ function MessageItem({
   replyCount = 0,
   onReact,
   onReply,
+  onPin,
   onEdit,
   onDelete,
 }: MessageItemProps) {
@@ -269,6 +285,7 @@ function MessageItem({
         currentUserId={currentUserId}
         onReact={(emoji) => onReact(message.id, emoji, false)}
         onReply={() => onReply(message)}
+        onPin={() => onPin(message.id)}
         onEdit={() => onEdit(message)}
         onDelete={() => onDelete(message.id)}
       />
@@ -369,6 +386,8 @@ export function ChannelView() {
   const [composerText, setComposerText] = useState('');
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [editingMessage, setEditingMessage] = useState<MessageWithProfile | null>(null);
@@ -395,14 +414,41 @@ export function ChannelView() {
     enabled: !!channelId,
   });
 
-  const { data: membersCount } = useQuery({
-    queryKey: ['channel-members-count', channelId],
-    queryFn: async () => {
-      const members = await channelService.getChannelMembers(channelId!);
-      return members.length;
-    },
+  const { data: channelMembers = [] } = useQuery({
+    queryKey: ['channel-members', channelId],
+    queryFn: () => channelService.getChannelMembers(channelId!),
     enabled: !!channelId,
   });
+
+  const membersCount = channelMembers.length;
+
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return channelMembers
+      .filter((m) => m.profile?.full_name?.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionQuery, channelMembers]);
+
+  const myChannelRole = channelMembers.find((m) => m.user_id === user?.id)?.role;
+  const canManageChannel = myChannelRole === 'admin' || channel?.created_by === user?.id;
+
+  const handleToggleArchive = async () => {
+    if (!channel) return;
+    const nextArchived = !channel.is_archived;
+    try {
+      const { error } = await supabase
+        .from('channels')
+        .update({ is_archived: nextArchived })
+        .eq('id', channel.id);
+      if (error) throw error;
+      toast.success(nextArchived ? 'Channel archived' : 'Channel unarchived');
+      void queryClient.invalidateQueries({ queryKey: ['channel', channelId] });
+      void queryClient.invalidateQueries({ queryKey: ['workspace-channels'] });
+    } catch {
+      toast.error('Failed to update archive state');
+    }
+  };
 
   const {
     messages: rawMessages,
@@ -717,6 +763,34 @@ export function ChannelView() {
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
+                onClick={() => setPinnedOpen(true)}
+              >
+                <Pin className="h-4 w-4 text-muted-foreground" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Pinned messages</TooltipContent>
+          </Tooltip>
+          {canManageChannel && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant={channel?.is_archived ? 'secondary' : 'ghost'}
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => void handleToggleArchive()}
+                >
+                  <Archive className="h-4 w-4 text-muted-foreground" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{channel?.is_archived ? 'Unarchive channel' : 'Archive channel'}</TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
                 onClick={() => setMembersOpen(true)}
               >
                 <Info className="h-4 w-4 text-muted-foreground" />
@@ -863,6 +937,12 @@ export function ChannelView() {
                         reactMutation.mutate({ messageId, emoji, hasReacted })
                       }
                       onReply={(msg) => setThreadParent(msg)}
+                      onPin={(messageId) => {
+                        void pinMessage(messageId, { channelId }).then(() => {
+                          void queryClient.invalidateQueries({ queryKey: ['pinned-messages', channelId] });
+                          toast.success('Message pinned');
+                        });
+                      }}
                       onEdit={(msg) => {
                         setEditingMessage(msg);
                         setEditText(msg.content);
@@ -881,13 +961,48 @@ export function ChannelView() {
       </div>
 
       {/* Composer */}
-      <div className="px-2.5 sm:px-4 py-2 border-t border-border bg-card shrink-0 sticky bottom-0 z-20 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-xs">
+      <div className="px-2.5 sm:px-4 py-2 border-t border-border bg-card shrink-0 sticky bottom-0 z-20 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-xs relative">
+        {/* @Mention Autocomplete Popover */}
+        {mentionQuery !== null && mentionSuggestions.length > 0 && (
+          <div className="absolute bottom-full left-4 mb-1 w-64 rounded-lg border border-border bg-popover p-1 shadow-lg z-30">
+            <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted-foreground">
+              Mention teammate
+            </p>
+            {mentionSuggestions.map((m) => (
+              <button
+                key={m.user_id}
+                type="button"
+                onClick={() => {
+                  const handle = (m.profile?.full_name || 'user').replace(/\s+/g, '_');
+                  setComposerText((prev) => prev.replace(/@([a-zA-Z0-9_]*)$/, `@${handle} `));
+                  setMentionQuery(null);
+                  composerRef.current?.focus();
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent text-left"
+              >
+                <Avatar className="h-5 w-5">
+                  <AvatarImage src={m.profile?.avatar_url || ''} />
+                  <AvatarFallback className="text-[9px]">
+                    {getInitials(m.profile?.full_name)}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="truncate font-medium">{m.profile?.full_name || 'Member'}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="h-5 px-1 mb-1">
           {typingText && (
             <span className="text-xs text-muted-foreground italic">{typingText}</span>
           )}
         </div>
 
+        {channel?.is_archived ? (
+          <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-center text-xs text-muted-foreground">
+            This channel has been archived. Messages are read-only.
+          </div>
+        ) : (
         <div className="border border-border rounded-lg bg-card overflow-hidden focus-within:ring-1 focus-within:ring-ring transition-shadow">
           <PendingAttachmentsBar
             files={pendingFiles}
@@ -897,8 +1012,11 @@ export function ChannelView() {
             ref={composerRef}
             value={composerText}
             onChange={(e) => {
-              setComposerText(e.target.value);
+              const val = e.target.value;
+              setComposerText(val);
               notifyTyping();
+              const match = val.match(/@([a-zA-Z0-9_]*)$/);
+              setMentionQuery(match ? match[1] : null);
             }}
             onKeyDown={handleKeyDown}
             placeholder={`Message #${channel?.name || channelId}`}
@@ -962,7 +1080,16 @@ export function ChannelView() {
             </Tooltip>
           </div>
         </div>
+        )}
       </div>
+
+      {/* Pinned Messages Dialog */}
+      <PinnedMessagesDialog
+        open={pinnedOpen}
+        onOpenChange={setPinnedOpen}
+        context={{ channelId }}
+        title={`Pinned in #${channel?.name || 'channel'}`}
+      />
 
       {/* Members Drawer */}
       <MembersDrawer

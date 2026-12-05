@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Loader2, MailCheck, ShieldCheck, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { authService } from '@/services/auth.service';
@@ -40,6 +40,14 @@ type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite');
+  const prefilledEmail = searchParams.get('email') || '';
+  const redirectParam = searchParams.get('redirect');
+  const postAuthRedirect =
+    (inviteToken ? `/invite/${inviteToken}` : null) || redirectParam || '/onboarding';
+
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState('');
@@ -57,7 +65,7 @@ export function RegisterPage() {
     resolver: zodResolver(registerSchema),
     defaultValues: {
       fullName: '',
-      email: '',
+      email: prefilledEmail,
       password: '',
       confirmPassword: '',
     },
@@ -98,7 +106,7 @@ export function RegisterPage() {
       });
       if (error) throw error;
       toast.success('Email verified successfully! Welcome to ITConnect.');
-      navigate('/w/default');
+      navigate(postAuthRedirect);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Invalid or expired OTP code.');
     } finally {
@@ -284,7 +292,10 @@ export function RegisterPage() {
       </CardContent>
       <CardFooter className="flex justify-center border-t border-border pt-4 text-xs text-muted-foreground">
         Already have an account?{' '}
-        <Link to="/login" className="ml-1 text-primary font-semibold hover:underline">
+        <Link
+          to={`/login${location.search}`}
+          className="ml-1 text-primary font-semibold hover:underline"
+        >
           Sign in
         </Link>
       </CardFooter>
