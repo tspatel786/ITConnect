@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { Plus, Trash2, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hooks/use-auth';
 import { personalChatService, type UserStoryItem } from '@/services/personal-chat.service';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -33,8 +34,26 @@ export function StoriesStrip() {
     queryKey: ['user-stories'],
     enabled: !!user?.id,
     queryFn: () => personalChatService.getActiveStories(),
-    refetchInterval: 60_000,
+    refetchInterval: 30_000,
   });
+
+  // Realtime sync whenever a status is posted or deleted
+  useEffect(() => {
+    if (!user?.id) return;
+    const ch = supabase
+      .channel(`stories-realtime-${user.id}-${crypto.randomUUID().slice(0, 6)}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_stories' },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['user-stories'] });
+        }
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(ch);
+    };
+  }, [user?.id, queryClient]);
 
   // Group stories by user
   const groupedByUser = useMemo(() => {
@@ -249,27 +268,50 @@ export function StoriesStrip() {
                     </div>
                   </div>
                   {currentViewed.user_id === user?.id && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-rose-400 hover:bg-rose-500/20"
-                      onClick={() => void handleDeleteStory(currentViewed.id)}
-                      title="Delete status"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-emerald-400 hover:bg-emerald-500/20"
+                        onClick={() => {
+                          setViewingUserStories(null);
+                          setCreateOpen(true);
+                        }}
+                        title="Add another status"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-rose-400 hover:bg-rose-500/20"
+                        onClick={() => void handleDeleteStory(currentViewed.id)}
+                        title="Delete status"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
                   )}
                 </div>
               </DialogHeader>
 
               <div className="py-4 flex flex-col items-center justify-center min-h-[220px] rounded-xl bg-slate-900/90 border border-white/10 p-4 text-center space-y-3">
-                {currentViewed.media_url && (
-                  <img
-                    src={currentViewed.media_url}
-                    alt={currentViewed.caption || 'Story'}
-                    className="max-h-72 rounded-lg object-contain"
-                  />
-                )}
+                {currentViewed.media_url &&
+                  (/\.(mp4|webm|mov|ogg)(\?|$)/i.test(currentViewed.media_url) ? (
+                    <video
+                      src={currentViewed.media_url}
+                      controls
+                      autoPlay
+                      playsInline
+                      className="max-h-72 rounded-lg object-contain bg-black"
+                    />
+                  ) : (
+                    <img
+                      src={currentViewed.media_url}
+                      alt={currentViewed.caption || 'Story'}
+                      className="max-h-72 rounded-lg object-contain"
+                    />
+                  ))}
                 {currentViewed.caption && (
                   <p className="text-sm text-white/95 whitespace-pre-wrap">{currentViewed.caption}</p>
                 )}

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class PersonalChatRepository {
@@ -119,10 +121,24 @@ class PersonalChatRepository {
     }
   }
 
-  Future<void> createStory(String userId, String caption) async {
+  Future<void> createStory(
+    String userId,
+    String caption, {
+    File? imageFile,
+  }) async {
+    String? mediaUrl;
+    if (imageFile != null) {
+      final rawName = imageFile.path.split(RegExp(r'[/\\]')).last;
+      final safeName = rawName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final path = '$userId/${DateTime.now().millisecondsSinceEpoch}-$safeName';
+      await _client.storage.from('stories').upload(path, imageFile);
+      mediaUrl = _client.storage.from('stories').getPublicUrl(path);
+    }
+
     await _client.from('user_stories').insert({
       'user_id': userId,
-      'caption': caption.trim(),
+      if (caption.trim().isNotEmpty) 'caption': caption.trim(),
+      if (mediaUrl != null) 'media_url': mediaUrl,
     });
   }
 

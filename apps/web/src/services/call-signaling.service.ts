@@ -27,13 +27,18 @@ type WebRTCSignalListener = (signal: WebRTCSignalData) => void;
 
 class CallSignalingService {
   private activeChannels: Map<string, RealtimeChannel> = new Map();
-  private subscribedChannels: Set<string> = new Set();
+  private subscribePromises: Map<string, Promise<void>> = new Map();
 
-  private subscribeAndWait(channelName: string, channel: RealtimeChannel): Promise<void> {
-    if (this.subscribedChannels.has(channelName)) {
-      return Promise.resolve();
+  private ensureSubscribed(
+    channelName: string,
+    channel: RealtimeChannel
+  ): Promise<void> {
+    const existingPromise = this.subscribePromises.get(channelName);
+    if (existingPromise) {
+      return existingPromise;
     }
-    return new Promise((resolve) => {
+
+    const p = new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
         if (!settled) {
@@ -41,19 +46,25 @@ class CallSignalingService {
           resolve();
         }
       };
-      const timer = setTimeout(done, 3500);
+      const timer = setTimeout(done, 4000);
       channel.subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          this.subscribedChannels.add(channelName);
           clearTimeout(timer);
           done();
-        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          this.subscribedChannels.delete(channelName);
+        } else if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
           clearTimeout(timer);
+          this.subscribePromises.delete(channelName);
           done();
         }
       });
     });
+
+    this.subscribePromises.set(channelName, p);
+    return p;
   }
 
   /** Subscribe to incoming call requests for a specific user */
@@ -61,7 +72,8 @@ class CallSignalingService {
     const channelName = `calls-user-${userId}`;
     const existing = this.activeChannels.get(channelName);
     if (existing) {
-      this.subscribedChannels.delete(channelName);
+      this.subscribePromises.delete(channelName);
+      this.activeChannels.delete(channelName);
       void supabase.removeChannel(existing);
     }
 
@@ -69,22 +81,17 @@ class CallSignalingService {
       config: { broadcast: { self: false } },
     });
 
-    channel
-      .on('broadcast', { event: 'incoming-call' }, ({ payload }) => {
-        onIncomingCall(payload as CallSignalPayload);
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          this.subscribedChannels.add(channelName);
-        }
-      });
+    channel.on('broadcast', { event: 'incoming-call' }, ({ payload }) => {
+      onIncomingCall(payload as CallSignalPayload);
+    });
 
     this.activeChannels.set(channelName, channel);
+    void this.ensureSubscribed(channelName, channel);
 
     return () => {
-      this.subscribedChannels.delete(channelName);
-      void supabase.removeChannel(channel);
+      this.subscribePromises.delete(channelName);
       this.activeChannels.delete(channelName);
+      void supabase.removeChannel(channel);
     };
   }
 
@@ -92,10 +99,16 @@ class CallSignalingService {
   async sendIncomingCall(payload: CallSignalPayload) {
     const channelName = `calls-user-${payload.targetUserId}`;
     const existing = this.activeChannels.get(channelName);
-    const channel = existing || supabase.channel(channelName);
+    const channel =
+      existing ||
+      supabase.channel(channelName, {
+        config: { broadcast: { self: false } },
+      });
 
-    if (!existing) {
-      await this.subscribeAndWait(channelName, channel);
+    if (existing) {
+      await (this.subscribePromises.get(channelName) ?? Promise.resolve());
+    } else {
+      await this.ensureSubscribed(channelName, channel);
     }
 
     await channel.send({
@@ -107,10 +120,10 @@ class CallSignalingService {
     if (!existing) {
       setTimeout(() => {
         if (!this.activeChannels.has(channelName)) {
-          this.subscribedChannels.delete(channelName);
+          this.subscribePromises.delete(channelName);
           void supabase.removeChannel(channel);
         }
-      }, 2000);
+      }, 4000);
     }
   }
 
@@ -118,12 +131,14 @@ class CallSignalingService {
   subscribeToCallSession(
     callId: string,
     onResponse: CallResponseListener,
-    onWebRTCSignal?: WebRTCSignalListener
+    onWebRTCSignal?: WebRTCSignalListener,
+    onReady?: () => void
   ) {
     const channelName = `call-session-${callId}`;
     const existing = this.activeChannels.get(channelName);
     if (existing) {
-      this.subscribedChannels.delete(channelName);
+      this.subscribePromises.delete(channelName);
+      this.activeChannels.delete(channelName);
       void supabase.removeChannel(existing);
     }
 
@@ -139,30 +154,40 @@ class CallSignalingService {
         if (onWebRTCSignal) {
           onWebRTCSignal(payload as WebRTCSignalData);
         }
-      })
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          this.subscribedChannels.add(channelName);
-        }
       });
 
     this.activeChannels.set(channelName, channel);
+    void this.ensureSubscribed(channelName, channel).then(() => {
+      onReady?.();
+    });
 
     return () => {
-      this.subscribedChannels.delete(channelName);
-      void supabase.removeChannel(channel);
+      this.subscribePromises.delete(channelName);
       this.activeChannels.delete(channelName);
+      void supabase.removeChannel(channel);
     };
+  }
+
+  /** Wait until a call-session channel is subscribed */
+  waitForCallSessionReady(callId: string): Promise<void> {
+    const channelName = `call-session-${callId}`;
+    return this.subscribePromises.get(channelName) ?? Promise.resolve();
   }
 
   /** Send accept / ready / decline / end response for a call session */
   async sendCallResponse(callId: string, type: CallResponseType) {
     const channelName = `call-session-${callId}`;
     const existing = this.activeChannels.get(channelName);
-    const channel = existing || supabase.channel(channelName);
+    const channel =
+      existing ||
+      supabase.channel(channelName, {
+        config: { broadcast: { self: false } },
+      });
 
-    if (!existing) {
-      await this.subscribeAndWait(channelName, channel);
+    if (existing) {
+      await (this.subscribePromises.get(channelName) ?? Promise.resolve());
+    } else {
+      await this.ensureSubscribed(channelName, channel);
     }
 
     await channel.send({
@@ -174,10 +199,10 @@ class CallSignalingService {
     if (!existing) {
       setTimeout(() => {
         if (!this.activeChannels.has(channelName)) {
-          this.subscribedChannels.delete(channelName);
+          this.subscribePromises.delete(channelName);
           void supabase.removeChannel(channel);
         }
-      }, 2000);
+      }, 4000);
     }
   }
 
@@ -185,10 +210,16 @@ class CallSignalingService {
   async sendWebRTCSignal(callId: string, data: WebRTCSignalData) {
     const channelName = `call-session-${callId}`;
     const existing = this.activeChannels.get(channelName);
-    const channel = existing || supabase.channel(channelName);
+    const channel =
+      existing ||
+      supabase.channel(channelName, {
+        config: { broadcast: { self: false } },
+      });
 
-    if (!existing) {
-      await this.subscribeAndWait(channelName, channel);
+    if (existing) {
+      await (this.subscribePromises.get(channelName) ?? Promise.resolve());
+    } else {
+      await this.ensureSubscribed(channelName, channel);
     }
 
     await channel.send({

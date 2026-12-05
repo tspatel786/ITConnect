@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +11,7 @@ import '../../../core/extensions/context_extensions.dart';
 import '../../../models/message.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/message_provider.dart';
+import '../../../services/call_signaling_service.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/user_avatar.dart';
 
@@ -136,6 +140,89 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
     } catch (_) {}
   }
 
+  Future<void> _pickAndUploadAttachment() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+
+    final result = await FilePicker.platform.pickFiles();
+    if (result == null || result.files.isEmpty) return;
+
+    final picked = result.files.first;
+    if (picked.path == null) return;
+
+    setState(() => _isSending = true);
+    try {
+      final file = File(picked.path!);
+      final client = Supabase.instance.client;
+      final msg = await ref.read(messageRepositoryProvider).sendMessage(
+            senderId: user.id,
+            conversationId: widget.conversationId,
+            content: 'Shared ${picked.name}',
+            type: 'file',
+          );
+      final storagePath =
+          'dms/${widget.conversationId}/${msg.id}/${DateTime.now().millisecondsSinceEpoch}-${picked.name}';
+      await client.storage.from('message-attachments').upload(storagePath, file);
+      await client.from('message_attachments').insert({
+        'message_id': msg.id,
+        'file_name': picked.name,
+        'file_url': storagePath,
+        'file_size': picked.size,
+        'file_type': picked.extension ?? 'application/octet-stream',
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    } catch (e) {
+      if (mounted) {
+        context.showSnackBar('Upload failed: $e', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
+  }
+
+  Future<void> _startCall({required String type}) async {
+    final user = ref.read(currentUserProvider);
+    final otherId = _otherProfile?['id'] as String?;
+    if (user == null || otherId == null) {
+      context.showSnackBar('Recipient not available yet', isError: true);
+      return;
+    }
+
+    final otherName = _otherProfile?['full_name'] as String? ?? 'Teammate';
+    final callId = '${user.id}-${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'callId': callId,
+      'callerId': user.id,
+      'callerName': (user.userMetadata?['full_name'] as String?) ??
+          user.email?.split('@').first ??
+          'User',
+      'callerAvatar': user.userMetadata?['avatar_url'],
+      'targetUserId': otherId,
+      'callType': type,
+      'chatId': widget.conversationId,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    };
+
+    try {
+      await ref.read(messageRepositoryProvider).sendMessage(
+            senderId: user.id,
+            conversationId: widget.conversationId,
+            content: 'Started a ${type == 'audio' ? 'voice' : 'video'} call',
+          );
+    } catch (_) {}
+
+    if (!mounted) return;
+    await CallSignalingService.instance.showContactCallSheet(
+      context,
+      callId: callId,
+      isCaller: true,
+      callType: type,
+      peerName: otherName,
+      peerAvatarUrl: _otherProfile?['avatar_url'] as String?,
+      outgoingPayload: payload,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Use the realtime stream provider instead of the one-shot FutureProvider.
@@ -192,12 +279,12 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
           IconButton(
             icon: const Icon(Icons.phone_outlined),
             tooltip: 'Audio Call',
-            onPressed: () => context.showSnackBar('Starting voice call...'),
+            onPressed: () => _startCall(type: 'audio'),
           ),
           IconButton(
             icon: const Icon(Icons.videocam_outlined),
             tooltip: 'Video Call',
-            onPressed: () => context.showSnackBar('Starting video call...'),
+            onPressed: () => _startCall(type: 'video'),
           ),
         ],
       ),
@@ -255,8 +342,7 @@ class _MessageScreenState extends ConsumerState<MessageScreen> {
                   IconButton(
                     icon: const Icon(Icons.attach_file_rounded,
                         color: AppColors.textSecondary),
-                    onPressed: () =>
-                        context.showSnackBar('Attach photo/document'),
+                    onPressed: _isSending ? null : _pickAndUploadAttachment,
                   ),
                   Expanded(
                     child: TextField(

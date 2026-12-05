@@ -60,7 +60,6 @@ import { CreateOrganizationModal } from '@/components/modals/create-organization
 import { CreateWorkspaceModal } from '@/components/modals/create-workspace-modal';
 import { InviteMemberModal } from '@/components/modals/invite-member-modal';
 import { SetUsernameModal } from '@/components/modals/set-username-modal';
-import { IncomingCallListener } from '@/components/chat/incoming-call-listener';
 
 // ─── Create Channel Modal ─────────────────────────────────────────────────────
 
@@ -955,9 +954,6 @@ export function AppLayout() {
           <Outlet />
         </main>
       </div>
-
-      {/* Global incoming call listener */}
-      <IncomingCallListener />
     </div>
   );
 }

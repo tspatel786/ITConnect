@@ -485,18 +485,44 @@ export const personalChatService = {
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false });
 
-    if (error) return [];
-    return data || [];
+    if (error) {
+      console.warn('getActiveStories join error, falling back:', error);
+      const { data: rawStories } = await (supabase as unknown as {
+        from: (t: string) => {
+          select: (c: string) => {
+            gt: (c: string, v: string) => {
+              order: (c: string, o: { ascending: boolean }) => Promise<{ data: UserStoryItem[] | null }>;
+            };
+          };
+        };
+      })
+        .from('user_stories')
+        .select('*')
+        .gt('expires_at', new Date().toISOString())
+        .order('created_at', { ascending: false });
+      return rawStories || [];
+    }
+
+    return (data || []).map((item) => ({
+      ...item,
+      profile: Array.isArray(item.profile) ? (item.profile[0] ?? null) : item.profile,
+    }));
   },
 
   async createStory(userId: string, caption: string, file?: File): Promise<UserStoryItem> {
     let mediaUrl: string | null = null;
     if (file) {
+      if (file.size > 15 * 1024 * 1024) {
+        throw new Error('Status media exceeds the 15 MB limit.');
+      }
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const path = `${userId}/${Date.now()}-${safeName}`;
       const { error: uploadErr } = await supabase.storage
         .from('stories')
-        .upload(path, file, { contentType: file.type });
+        .upload(path, file, {
+          contentType: file.type || 'application/octet-stream',
+          upsert: false,
+        });
       if (uploadErr) throw uploadErr;
       const { data: pub } = supabase.storage.from('stories').getPublicUrl(path);
       mediaUrl = pub.publicUrl;
@@ -519,7 +545,10 @@ export const personalChatService = {
       .single();
 
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      profile: Array.isArray(data.profile) ? (data.profile[0] ?? null) : data.profile,
+    };
   },
 
   async deleteStory(storyId: string): Promise<void> {

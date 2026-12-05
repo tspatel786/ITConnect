@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +9,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../repositories/personal_chat_repository.dart';
+import '../../../services/call_signaling_service.dart';
 
 class PersonalChatScreen extends ConsumerStatefulWidget {
   final String chatId;
@@ -102,6 +106,105 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
     }
   }
 
+  Future<void> _pickAndUploadAttachment() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) return;
+    if (_iBlocked || _theyBlocked) {
+      context.showSnackBar('Cannot send attachment. Contact is blocked.', isError: true);
+      return;
+    }
+
+    final result = await FilePicker.platform.pickFiles();
+    if (result == null || result.files.isEmpty) return;
+    final picked = result.files.first;
+    if (picked.path == null) return;
+
+    try {
+      final client = Supabase.instance.client;
+      final msg = await client
+          .from('messages')
+          .insert({
+            'personal_chat_id': widget.chatId,
+            'sender_id': user.id,
+            'content': 'Shared ${picked.name}',
+            'type': 'file',
+          })
+          .select()
+          .single();
+
+      final msgId = msg['id'] as String;
+      final storagePath =
+          'personal/${widget.chatId}/$msgId/${DateTime.now().millisecondsSinceEpoch}-${picked.name}';
+      await client.storage.from('message-attachments').upload(storagePath, File(picked.path!));
+      await client.from('message_attachments').insert({
+        'message_id': msgId,
+        'file_name': picked.name,
+        'file_url': storagePath,
+        'file_size': picked.size,
+        'file_type': picked.extension ?? 'application/octet-stream',
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) context.showSnackBar('Attachment failed: $e', isError: true);
+    }
+  }
+
+  Future<void> _deleteOwnMessage(String messageId) async {
+    try {
+      await Supabase.instance.client.from('messages').update({
+        'is_deleted': true,
+        'content': 'This message was deleted',
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', messageId);
+      await _load();
+    } catch (e) {
+      if (mounted) context.showSnackBar('Delete failed: $e', isError: true);
+    }
+  }
+
+  Future<void> _setDisappearingTimer() async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text('Disappearing Messages',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            ListTile(
+              title: const Text('Off'),
+              onTap: () => Navigator.pop(ctx, 0),
+            ),
+            ListTile(
+              title: const Text('24 Hours'),
+              onTap: () => Navigator.pop(ctx, 86400),
+            ),
+            ListTile(
+              title: const Text('7 Days'),
+              onTap: () => Navigator.pop(ctx, 604800),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return;
+    try {
+      await Supabase.instance.client
+          .from('personal_chats')
+          .update({'disappearing_seconds': choice})
+          .eq('id', widget.chatId);
+      if (mounted) {
+        context.showSnackBar(choice == 0
+            ? 'Disappearing messages turned off'
+            : 'Disappearing timer updated');
+      }
+    } catch (e) {
+      if (mounted) context.showSnackBar('Failed to update timer: $e', isError: true);
+    }
+  }
+
   Future<void> _toggleBlock() async {
     final me = ref.read(currentUserProvider);
     if (me == null || _otherUser == null) return;
@@ -160,6 +263,42 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _startContactCall(String callType) async {
+    final me = ref.read(currentUserProvider);
+    final otherId = _otherUser?['id'] as String?;
+    if (me == null || otherId == null) {
+      context.showSnackBar('Contact details still loading...', isError: true);
+      return;
+    }
+    if (_iBlocked || _theyBlocked) {
+      context.showSnackBar('Cannot call a blocked contact.', isError: true);
+      return;
+    }
+    final callId = '${me.id}-${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'callId': callId,
+      'callerId': me.id,
+      'callerName': (me.userMetadata?['full_name'] as String?) ??
+          me.email?.split('@').first ??
+          'User',
+      'callerAvatar': me.userMetadata?['avatar_url'],
+      'targetUserId': otherId,
+      'callType': callType,
+      'chatId': widget.chatId,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+    };
+
+    await CallSignalingService.instance.showContactCallSheet(
+      context,
+      callId: callId,
+      isCaller: true,
+      callType: callType,
+      peerName: _otherUser?['full_name'] as String? ?? 'Contact',
+      peerAvatarUrl: _otherUser?['avatar_url'] as String?,
+      outgoingPayload: payload,
     );
   }
 
@@ -236,16 +375,37 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.phone_outlined, size: 20),
+            tooltip: 'Voice Call',
+            onPressed: () => _startContactCall('audio'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.videocam_outlined, size: 22),
+            tooltip: 'Video Call',
+            onPressed: () => _startContactCall('video'),
+          ),
+          IconButton(
             icon: const Icon(Icons.security_rounded, size: 20),
             tooltip: 'Security & Encryption',
             onPressed: _showSecurityModal,
           ),
           PopupMenuButton<String>(
             onSelected: (val) {
+              if (val == 'disappearing') _setDisappearingTimer();
               if (val == 'block') _toggleBlock();
               if (val == 'report') _reportUser();
             },
             itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'disappearing',
+                child: Row(
+                  children: [
+                    Icon(Icons.timer_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('Disappearing Messages'),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'block',
                 child: Row(
@@ -317,34 +477,53 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                       final m = _messages[idx];
                       final isMe = m['sender_id'] == me?.id;
                       final dt = DateTime.tryParse((m['created_at'] ?? '').toString());
-                      return Align(
-                        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: isMe ? const Color(0xFF059669) : AppColors.surface,
-                            borderRadius: BorderRadius.circular(14),
-                            border: isMe ? null : Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                m['content'] as String? ?? '',
-                                style: TextStyle(color: isMe ? Colors.white : AppColors.textPrimary),
-                              ),
-                              if (dt != null) ...[
-                                const SizedBox(height: 3),
-                                Text(
-                                  DateFormat('h:mm a').format(dt),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: isMe ? Colors.white70 : AppColors.textMuted,
+                      return GestureDetector(
+                        onLongPress: isMe
+                            ? () {
+                                showModalBottomSheet<void>(
+                                  context: context,
+                                  builder: (ctx) => SafeArea(
+                                    child: ListTile(
+                                      leading: const Icon(Icons.delete_outline, color: Colors.red),
+                                      title: const Text('Delete message', style: TextStyle(color: Colors.red)),
+                                      onTap: () {
+                                        Navigator.pop(ctx);
+                                        _deleteOwnMessage(m['id'] as String);
+                                      },
+                                    ),
                                   ),
+                                );
+                              }
+                            : null,
+                        child: Align(
+                          alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: isMe ? const Color(0xFF059669) : AppColors.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: isMe ? null : Border.all(color: AppColors.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m['content'] as String? ?? '',
+                                  style: TextStyle(color: isMe ? Colors.white : AppColors.textPrimary),
                                 ),
+                                if (dt != null) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    DateFormat('h:mm a').format(dt),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isMe ? Colors.white70 : AppColors.textMuted,
+                                    ),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       );
@@ -383,6 +562,10 @@ class _PersonalChatScreenState extends ConsumerState<PersonalChatScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Row(
                   children: [
+                    IconButton(
+                      icon: const Icon(Icons.attach_file_rounded, color: AppColors.textSecondary),
+                      onPressed: _pickAndUploadAttachment,
+                    ),
                     Expanded(
                       child: TextField(
                         controller: _msgCtrl,

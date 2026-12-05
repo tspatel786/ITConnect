@@ -140,24 +140,35 @@ export async function insertMentions(
   content: string,
   context: { channelId?: string; conversationId?: string; personalChatId?: string }
 ): Promise<void> {
-  const mentionRegex = /@([a-zA-Z0-9_]+)/g;
-  const usernames: string[] = [];
+  const mentionRegex = /@([a-zA-Z0-9_.-]+)/g;
+  const tokens: string[] = [];
   let match;
   while ((match = mentionRegex.exec(content)) !== null) {
-    usernames.push(match[1]);
+    tokens.push(match[1].toLowerCase());
   }
-  if (!usernames.length) return;
+  if (!tokens.length) return;
 
   const { data: profiles } = await supabase
     .from('profiles')
-    .select('id, username')
-    .in('username', usernames);
+    .select('id, username, full_name')
+    .limit(500);
 
   if (!profiles?.length) return;
 
-  const rows = (profiles as Array<{ id: string }> ).map((p) => ({
+  const matchedIds = new Set<string>();
+  for (const p of profiles as Array<{ id: string; username: string | null; full_name: string | null }>) {
+    const uname = (p.username || '').toLowerCase();
+    const normalizedName = (p.full_name || '').trim().toLowerCase().replace(/\s+/g, '_');
+    if ((uname && tokens.includes(uname)) || (normalizedName && tokens.includes(normalizedName))) {
+      matchedIds.add(p.id);
+    }
+  }
+
+  if (matchedIds.size === 0) return;
+
+  const rows = Array.from(matchedIds).map((mentionedUserId) => ({
     message_id: messageId,
-    mentioned_user_id: p.id,
+    mentioned_user_id: mentionedUserId,
     channel_id: context.channelId ?? null,
     direct_conversation_id: context.conversationId ?? null,
     personal_chat_id: context.personalChatId ?? null,

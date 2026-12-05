@@ -67,11 +67,14 @@ class ChannelService {
     final channel = Channel.fromJson(response);
 
     // Auto add creator to channel_members as admin
-    await _client.from('channel_members').insert({
-      'channel_id': channel.id,
-      'user_id': userId,
-      'role': 'admin',
-    });
+    await _client.from('channel_members').upsert(
+      {
+        'channel_id': channel.id,
+        'user_id': userId,
+        'role': 'admin',
+      },
+      onConflict: 'channel_id,user_id',
+    );
 
     return channel;
   }

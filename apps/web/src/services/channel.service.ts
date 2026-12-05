@@ -13,6 +13,7 @@ export interface ChannelMemberWithProfile extends ChannelMember {
   profile: {
     id: string;
     full_name: string | null;
+    username: string | null;
     avatar_url: string | null;
     status_message: string | null;
   } | null;
@@ -102,7 +103,7 @@ export const channelService = {
       .select(
         `
         *,
-        profile:profiles!channel_members_user_id_fkey(id, full_name, avatar_url, status_message)
+        profile:profiles!channel_members_user_id_fkey(id, full_name, username, avatar_url, status_message)
       `
       )
       .eq('channel_id', channelId);
@@ -127,6 +128,32 @@ export const channelService = {
       ...r,
       presence: presenceMap.get(r.user_id) ?? null,
     }));
+  },
+
+  async joinChannel(channelId: string, userId: string): Promise<void> {
+    const { error } = await supabase.from('channel_members').upsert(
+      {
+        channel_id: channelId,
+        user_id: userId,
+        role: 'member',
+        last_read_at: new Date().toISOString(),
+      },
+      { onConflict: 'channel_id,user_id', ignoreDuplicates: true }
+    );
+    if (error) throw error;
+  },
+
+  async addMembers(channelId: string, userIds: string[]): Promise<void> {
+    if (userIds.length === 0) return;
+    const rows = userIds.map((user_id) => ({
+      channel_id: channelId,
+      user_id,
+      role: 'member' as const,
+    }));
+    const { error } = await supabase
+      .from('channel_members')
+      .upsert(rows, { onConflict: 'channel_id,user_id', ignoreDuplicates: true });
+    if (error) throw error;
   },
 
   async getReplyCounts(messageIds: string[]): Promise<Record<string, number>> {

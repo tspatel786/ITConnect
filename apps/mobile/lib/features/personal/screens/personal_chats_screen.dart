@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../providers/auth_provider.dart';
@@ -51,79 +54,152 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
     final user = ref.read(currentUserProvider);
     if (user == null) return;
     final ctrl = TextEditingController();
-    showDialog(
+    File? selectedImage;
+
+    showDialog<void>(
       context: context,
-      builder: (dCtx) => AlertDialog(
-        title: const Text('Post 24h Status'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          maxLength: 200,
-          decoration: const InputDecoration(hintText: "What's on your mind?"),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              final text = ctrl.text.trim();
-              if (text.isEmpty) return;
-              Navigator.pop(dCtx);
-              try {
-                await _repo.createStory(user.id, text);
-                if (mounted) {
-                  context.showSnackBar('Status posted for 24 hours');
-                  _load();
-                }
-              } catch (e) {
-                if (mounted) context.showSnackBar('Failed: $e', isError: true);
-              }
-            },
-            child: const Text('Post'),
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDialogState) => AlertDialog(
+          title: const Text('Post 24h Status'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                maxLength: 200,
+                decoration: const InputDecoration(hintText: "What's on your mind?"),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: Text(selectedImage == null ? 'Add Photo' : 'Change Photo'),
+                    onPressed: () async {
+                      final picked = await ImagePicker().pickImage(
+                        source: ImageSource.gallery,
+                        imageQuality: 85,
+                      );
+                      if (picked != null) {
+                        setDialogState(() => selectedImage = File(picked.path));
+                      }
+                    },
+                  ),
+                  if (selectedImage != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.red, size: 18),
+                      onPressed: () => setDialogState(() => selectedImage = null),
+                    ),
+                  ],
+                ],
+              ),
+              if (selectedImage != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(selectedImage!, height: 110, fit: BoxFit.cover),
+                  ),
+                ),
+            ],
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final text = ctrl.text.trim();
+                if (text.isEmpty && selectedImage == null) {
+                  context.showSnackBar('Enter text or pick a photo', isError: true);
+                  return;
+                }
+                Navigator.pop(dCtx);
+                try {
+                  await _repo.createStory(user.id, text, imageFile: selectedImage);
+                  if (mounted) {
+                    context.showSnackBar('Status posted for 24 hours');
+                    _load();
+                  }
+                } catch (e) {
+                  if (mounted) context.showSnackBar('Failed: $e', isError: true);
+                }
+              },
+              child: const Text('Post'),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  void _viewStory(Map<String, dynamic> story) {
+  void _viewStoryGroup(List<Map<String, dynamic>> stories) {
     final user = ref.read(currentUserProvider);
-    final profile = story['profile'] as Map<String, dynamic>?;
-    final name = profile?['full_name'] as String? ?? 'Status';
-    final isMine = story['user_id'] == user?.id;
+    int idx = 0;
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (dCtx) => AlertDialog(
-        title: Row(
-          children: [
-            Expanded(child: Text(name, style: const TextStyle(fontSize: 16))),
-            if (isMine)
-              IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.red),
-                onPressed: () async {
-                  Navigator.pop(dCtx);
-                  await _repo.deleteStory(story['id'] as String);
-                  _load();
-                },
-              ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (story['media_url'] != null) ...[
-              Image.network(story['media_url'] as String, height: 180, fit: BoxFit.contain),
-              const SizedBox(height: 12),
-            ],
-            Text(
-              story['caption'] as String? ?? '',
-              style: const TextStyle(fontSize: 15),
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDialogState) {
+          final story = stories[idx];
+          final profile = story['profile'] as Map<String, dynamic>?;
+          final name = profile?['full_name'] as String? ?? 'Status';
+          final isMine = story['user_id'] == user?.id;
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    stories.length > 1 ? '$name (${idx + 1}/${stories.length})' : name,
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                ),
+                if (isMine)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    onPressed: () async {
+                      Navigator.pop(dCtx);
+                      await _repo.deleteStory(story['id'] as String);
+                      _load();
+                    },
+                  ),
+              ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
-        ],
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (story['media_url'] != null) ...[
+                  Image.network(
+                    story['media_url'] as String,
+                    height: 200,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, size: 48),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (story['caption'] != null && (story['caption'] as String).isNotEmpty)
+                  Text(
+                    story['caption'] as String,
+                    style: const TextStyle(fontSize: 15),
+                  ),
+              ],
+            ),
+            actions: [
+              if (idx > 0)
+                TextButton(
+                  onPressed: () => setDialogState(() => idx--),
+                  child: const Text('Prev'),
+                ),
+              if (idx < stories.length - 1)
+                TextButton(
+                  onPressed: () => setDialogState(() => idx++),
+                  child: const Text('Next'),
+                ),
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+            ],
+          );
+        },
       ),
     );
   }
@@ -239,67 +315,79 @@ class _PersonalChatsScreenState extends ConsumerState<PersonalChatsScreen> {
       ),
       body: Column(
         children: [
-          // 24-Hour Stories Strip
-          SizedBox(
-            height: 92,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              itemCount: 1 + _stories.length,
-              itemBuilder: (_, idx) {
-                if (idx == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: GestureDetector(
-                      onTap: _openCreateStoryDialog,
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AppColors.primary.withOpacity(0.1),
-                              border: Border.all(color: AppColors.primary, width: 1.5),
-                            ),
-                            child: const Icon(Icons.add, color: AppColors.primary),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text('My Status', style: TextStyle(fontSize: 11)),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-                final s = _stories[idx - 1];
-                final profile = s['profile'] as Map<String, dynamic>?;
-                final name = (profile?['full_name'] as String? ?? 'Status').split(' ').first;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: GestureDetector(
-                    onTap: () => _viewStory(s),
-                    child: Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFF059669), width: 2),
-                          ),
-                          child: UserAvatar(
-                            radius: 23,
-                            name: name,
-                            avatarUrl: profile?['avatar_url'] as String?,
+          // 24-Hour Stories Strip (grouped per user)
+          Builder(
+            builder: (context) {
+              final grouped = <String, List<Map<String, dynamic>>>{};
+              for (final s in _stories) {
+                final uid = s['user_id'] as String? ?? '';
+                if (uid.isEmpty) continue;
+                grouped.putIfAbsent(uid, () => []).add(s);
+              }
+              final entries = grouped.entries.toList();
+              return SizedBox(
+                height: 92,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  itemCount: 1 + entries.length,
+                  itemBuilder: (_, idx) {
+                    if (idx == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: GestureDetector(
+                          onTap: _openCreateStoryDialog,
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AppColors.primary.withOpacity(0.1),
+                                  border: Border.all(color: AppColors.primary, width: 1.5),
+                                ),
+                                child: const Icon(Icons.add, color: AppColors.primary),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text('My Status', style: TextStyle(fontSize: 11)),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(name, style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+                      );
+                    }
+                    final userStories = entries[idx - 1].value;
+                    final first = userStories.first;
+                    final profile = first['profile'] as Map<String, dynamic>?;
+                    final name = (profile?['full_name'] as String? ?? 'Status').split(' ').first;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: GestureDetector(
+                        onTap: () => _viewStoryGroup(userStories),
+                        child: Column(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: const Color(0xFF059669), width: 2),
+                              ),
+                              child: UserAvatar(
+                                radius: 23,
+                                name: name,
+                                avatarUrl: profile?['avatar_url'] as String?,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(name, style: const TextStyle(fontSize: 11), overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
           ),
           const Divider(height: 1),
           Expanded(

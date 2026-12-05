@@ -67,53 +67,57 @@ export function useWorkspaceChannels(workspaceId: string | undefined) {
     queryKey: ['workspace-channels', workspaceId, user?.id],
     enabled: isValidWs && !!user?.id,
     queryFn: async (): Promise<ChannelWithUnread[]> => {
-      // 1. Fetch channels joined with the user's membership row
-      const { data: memberships, error: memErr } = await supabase
-        .from('channel_members')
-        .select('channel_id, last_read_at, channels(*)')
-        .eq('user_id', user!.id);
+      // 1. Fetch all accessible non-archived channels in this workspace
+      //    (RLS already scopes to public workspace channels + private channels the user belongs to)
+      const [channelsRes, membershipsRes] = await Promise.all([
+        supabase
+          .from('channels')
+          .select('*')
+          .eq('workspace_id', workspaceId!)
+          .eq('is_archived', false)
+          .order('name', { ascending: true }),
+        supabase
+          .from('channel_members')
+          .select('channel_id, last_read_at')
+          .eq('user_id', user!.id),
+      ]);
 
-      if (memErr) throw memErr;
-      if (!memberships || memberships.length === 0) return [];
+      if (channelsRes.error) throw channelsRes.error;
+      const allChannels = channelsRes.data ?? [];
+      if (allChannels.length === 0) return [];
 
-      // Filter to channels in this workspace that are not archived
-      const channelRows = memberships
-        .filter(
-          (m) =>
-            m.channels &&
-            (m.channels as any).workspace_id === workspaceId &&
-            !(m.channels as any).is_archived
-        )
-        .map((m) => ({
-          ...(m.channels as any),
-          last_read_at: m.last_read_at,
-        }));
+      const memberReadMap = new Map<string, string | null>(
+        (membershipsRes.data ?? []).map((m) => [m.channel_id, m.last_read_at])
+      );
 
-      if (channelRows.length === 0) return [];
-
-      // 2. For each channel, count messages since last_read_at
+      // 2. Compute unread count for joined channels (excluding own messages & thread replies)
       const channelsWithUnread = await Promise.all(
-        channelRows.map(async (ch) => {
+        allChannels.map(async (ch) => {
+          const isMember = memberReadMap.has(ch.id);
+          const last_read_at = memberReadMap.get(ch.id) ?? null;
           let unread_count = 0;
-          if (ch.last_read_at) {
-            const { count } = await supabase
+
+          if (isMember) {
+            let countQuery = supabase
               .from('messages')
               .select('id', { count: 'exact', head: true })
               .eq('channel_id', ch.id)
               .eq('is_deleted', false)
-              .gt('created_at', ch.last_read_at);
-            unread_count = count ?? 0;
-          } else {
-            // Never read → all messages are unread; cap at 99
-            const { count } = await supabase
-              .from('messages')
-              .select('id', { count: 'exact', head: true })
-              .eq('channel_id', ch.id)
-              .eq('is_deleted', false);
+              .is('parent_id', null)
+              .neq('sender_id', user!.id);
+
+            if (last_read_at) {
+              countQuery = countQuery.gt('created_at', last_read_at);
+            }
+            const { count } = await countQuery;
             unread_count = count ?? 0;
           }
 
-          return { ...ch, unread_count } as ChannelWithUnread;
+          return {
+            ...ch,
+            last_read_at,
+            unread_count,
+          } as ChannelWithUnread;
         })
       );
 

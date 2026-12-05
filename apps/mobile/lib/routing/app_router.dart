@@ -29,10 +29,16 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isAuth = session != null;
       final isAuthRoute = state.matchedLocation == '/login' ||
           state.matchedLocation == '/register' ||
-          state.matchedLocation == '/forgot-password';
+          state.matchedLocation == '/forgot-password' ||
+          state.matchedLocation.startsWith('/invite/');
 
       if (!isAuth && !isAuthRoute) return '/login';
-      if (isAuth && isAuthRoute) return '/home';
+      if (isAuth &&
+          (state.matchedLocation == '/login' ||
+              state.matchedLocation == '/register' ||
+              state.matchedLocation == '/forgot-password')) {
+        return '/home';
+      }
       return null;
     },
     routes: [
@@ -105,6 +111,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/messages',
             builder: (_, __) => const ConversationsListScreen(),
             routes: [
+              GoRoute(
+                path: 'new',
+                builder: (_, __) => const ConversationsListScreen(openNewOnMount: true),
+              ),
               GoRoute(
                 path: ':conversationId',
                 builder: (_, state) => MessageScreen(

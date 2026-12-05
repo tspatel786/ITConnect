@@ -31,12 +31,15 @@ class OrganizationService {
 
     final org = Organization.fromJson(orgData);
 
-    // Add creator as owner member
-    await _client.from('org_members').insert({
-      'org_id': org.id,
-      'user_id': userId,
-      'role': 'owner',
-    });
+    // Add creator as owner member (upsert in case DB trigger already inserted it)
+    await _client.from('org_members').upsert(
+      {
+        'org_id': org.id,
+        'user_id': userId,
+        'role': 'owner',
+      },
+      onConflict: 'org_id,user_id',
+    );
 
     return org;
   }

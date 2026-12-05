@@ -536,16 +536,15 @@ export function DmView() {
   };
 
   // Direct Peer-to-Peer Audio & Video Call with Ringing
+  const [outgoingCallPayload, setOutgoingCallPayload] = useState<import('@/services/call-signaling.service').CallSignalPayload | null>(null);
+
   const handleStartDirectCall = (type: 'audio' | 'video') => {
     if (!user?.id || !otherMembers[0]?.user_id) {
       toast.error('Recipient is not available for call');
       return;
     }
     const newCallId = crypto.randomUUID();
-    setActiveCallId(newCallId);
-    setActiveCallType(type);
-
-    void callSignalingService.sendIncomingCall({
+    const signalPayload = {
       callId: newCallId,
       callerId: user.id,
       callerName: profile?.full_name || user.email?.split('@')[0] || 'User',
@@ -554,7 +553,12 @@ export function DmView() {
       callType: type,
       chatId: conversationId,
       timestamp: Date.now(),
-    });
+    };
+    setActiveCallId(newCallId);
+    setActiveCallType(type);
+    setOutgoingCallPayload(signalPayload);
+
+    void callSignalingService.sendIncomingCall(signalPayload);
   };
 
   // Group Huddle Call
@@ -1104,12 +1108,14 @@ export function DmView() {
         onClose={() => {
           setActiveCallType(null);
           setActiveCallId(null);
+          setOutgoingCallPayload(null);
         }}
         callId={activeCallId || undefined}
         isCaller={true}
         type={activeCallType || 'audio'}
         contactName={headerName}
         contactAvatarUrl={otherMembers[0]?.profile?.avatar_url}
+        outgoingSignalPayload={outgoingCallPayload}
         onCallEnded={async (durationSeconds, callType) => {
           if (!conversationId || !user?.id) return;
           const formatted = durationSeconds > 0

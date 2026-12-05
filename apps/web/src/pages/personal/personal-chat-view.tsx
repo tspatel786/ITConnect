@@ -152,6 +152,7 @@ export function PersonalChatView() {
   // WhatsApp Calls & Info Drawer & In-chat Search & Pinned
   const [activeCall, setActiveCall] = useState<'audio' | 'video' | null>(null);
   const [currentCallId, setCurrentCallId] = useState<string | null>(null);
+  const [outgoingCallPayload, setOutgoingCallPayload] = useState<import('@/services/call-signaling.service').CallSignalPayload | null>(null);
   const [showContactDrawer, setShowContactDrawer] = useState(false);
   const [showPinnedDialog, setShowPinnedDialog] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
@@ -163,10 +164,7 @@ export function PersonalChatView() {
       return;
     }
     const newCallId = crypto.randomUUID();
-    setCurrentCallId(newCallId);
-    setActiveCall(type);
-
-    void callSignalingService.sendIncomingCall({
+    const signalPayload = {
       callId: newCallId,
       callerId: user.id,
       callerName: profile?.full_name || user.email?.split('@')[0] || 'User',
@@ -175,7 +173,12 @@ export function PersonalChatView() {
       callType: type,
       chatId: chatId,
       timestamp: Date.now(),
-    });
+    };
+    setCurrentCallId(newCallId);
+    setActiveCall(type);
+    setOutgoingCallPayload(signalPayload);
+
+    void callSignalingService.sendIncomingCall(signalPayload);
   };
 
   const { data: blockStatus, refetch: refetchBlockStatus } = useQuery({
@@ -1441,13 +1444,18 @@ export function PersonalChatView() {
       {/* WhatsApp Audio & Video Call Modal */}
       <WhatsAppCallModal
         open={!!activeCall}
-        onClose={() => setActiveCall(null)}
+        onClose={() => {
+          setActiveCall(null);
+          setCurrentCallId(null);
+          setOutgoingCallPayload(null);
+        }}
         callId={currentCallId || undefined}
         isCaller={true}
         type={activeCall || 'audio'}
         contactName={title}
         contactUsername={otherUsername ? otherUsername.replace('@', '') : null}
         contactAvatarUrl={activeChat?.other_user?.avatar_url}
+        outgoingSignalPayload={outgoingCallPayload}
         onCallEnded={async (durationSeconds, callType) => {
           if (!chatId || !user?.id) return;
           const formatted = durationSeconds > 0

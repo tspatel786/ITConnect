@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/extensions/context_extensions.dart';
 import '../../../providers/channel_provider.dart';
 import '../../../providers/workspace_provider.dart';
 import '../../../widgets/empty_state.dart';
@@ -228,22 +230,33 @@ class _ChannelsListScreenState extends ConsumerState<ChannelsListScreen> {
                 final name = nameController.text.trim();
                 if (name.isEmpty) return;
                 final workspace = ref.read(currentWorkspaceProvider);
-                if (workspace == null) return;
+                final currentUser = Supabase.instance.client.auth.currentUser;
+                if (workspace == null || currentUser == null) return;
 
                 Navigator.pop(dialogCtx);
                 try {
                   final channelService = ref.read(channelServiceProvider);
-                  final slug = name.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
-                  await channelService.createChannel(
+                  final slug = name
+                      .toLowerCase()
+                      .replaceAll(RegExp(r'\s+'), '-')
+                      .replaceAll(RegExp(r'[^a-z0-9-]'), '');
+                  final created = await channelService.createChannel(
                     workspaceId: workspace.id,
                     name: name,
-                    slug: slug,
+                    slug: slug.isEmpty ? 'channel' : slug,
                     description: descController.text.trim(),
                     isPrivate: isPrivate,
-                    userId: 'me',
+                    userId: currentUser.id,
                   );
                   ref.invalidate(workspaceChannelsProvider);
-                } catch (_) {}
+                  if (context.mounted) {
+                    context.push('/channels/${created.id}');
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    context.showSnackBar('Failed to create channel: $e', isError: true);
+                  }
+                }
               },
               child: const Text('Create'),
             ),

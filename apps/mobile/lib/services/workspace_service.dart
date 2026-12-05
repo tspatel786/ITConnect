@@ -65,12 +65,15 @@ class WorkspaceService {
 
     final workspace = Workspace.fromJson(response);
 
-    // Add creator as workspace admin member
-    await _client.from('workspace_members').insert({
-      'workspace_id': workspace.id,
-      'user_id': userId,
-      'role': 'admin',
-    });
+    // Add creator as workspace admin member (upsert in case DB trigger already inserted it)
+    await _client.from('workspace_members').upsert(
+      {
+        'workspace_id': workspace.id,
+        'user_id': userId,
+        'role': 'admin',
+      },
+      onConflict: 'workspace_id,user_id',
+    );
 
     return workspace;
   }

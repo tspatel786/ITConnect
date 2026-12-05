@@ -5,6 +5,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/channel_provider.dart';
 import '../../../providers/organization_provider.dart';
 import '../../../providers/workspace_provider.dart';
 import '../../../widgets/empty_state.dart';
@@ -395,20 +396,18 @@ class HomeScreen extends ConsumerWidget {
                     icon: Icons.videocam_outlined,
                     label: 'Start Call',
                     color: const Color(0xFF8B5CF6),
-                    onTap: () {
-                      context.showSnackBar('Starting video meeting space...');
-                    },
+                    onTap: () => context.go('/calls'),
                   ),
                 ],
               ),
               const SizedBox(height: 28),
 
-              // Recent Activity / Conversations
+              // Workspace Channels
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'Recent Conversations',
+                    'Workspace Channels',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -416,26 +415,80 @@ class HomeScreen extends ConsumerWidget {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => context.go('/channels/general'),
+                    onPressed: () => context.go('/channels'),
                     child: const Text('View All'),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
 
-              // Empty state when no conversations yet
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
-                  child: EmptyState(
-                    icon: Icons.forum_outlined,
-                    title: 'Welcome to ITConnect!',
-                    description:
-                        'Join your team channels or start a direct message to begin collaborating in real-time.',
-                    actionLabel: 'Browse Channels',
-                    onAction: () => context.go('/channels/general'),
-                  ),
-                ),
+              Consumer(
+                builder: (context, ref, _) {
+                  final channelsAsync = ref.watch(workspaceChannelsProvider);
+                  return channelsAsync.when(
+                    data: (channels) {
+                      if (channels.isEmpty) {
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 36, horizontal: 16),
+                            child: EmptyState(
+                              icon: Icons.forum_outlined,
+                              title: 'Welcome to ITConnect!',
+                              description:
+                                  'Join your team channels or start a direct message to begin collaborating in real-time.',
+                              actionLabel: 'Browse Channels',
+                              onAction: () => context.go('/channels'),
+                            ),
+                          ),
+                        );
+                      }
+                      return Column(
+                        children: channels.take(5).map((ch) {
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor:
+                                    AppColors.primary.withOpacity(0.1),
+                                child: Icon(
+                                  ch.isPrivate
+                                      ? Icons.lock_outline_rounded
+                                      : Icons.tag_rounded,
+                                  color: AppColors.primary,
+                                  size: 18,
+                                ),
+                              ),
+                              title: Text(
+                                '#${ch.name}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: ch.description != null &&
+                                      ch.description!.isNotEmpty
+                                  ? Text(
+                                      ch.description!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12),
+                                    )
+                                  : null,
+                              trailing: const Icon(Icons.chevron_right,
+                                  color: AppColors.textMuted),
+                              onTap: () => context.push('/channels/${ch.id}'),
+                            ),
+                          );
+                        }).toList(),
+                      );
+                    },
+                    loading: () => const Center(
+                        child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: CircularProgressIndicator(),
+                    )),
+                    error: (_, __) => const SizedBox.shrink(),
+                  );
+                },
               ),
             ],
           ),

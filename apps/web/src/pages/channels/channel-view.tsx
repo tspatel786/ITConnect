@@ -29,6 +29,7 @@ import { useChannelMessages } from '@/hooks/use-channel-messages';
 import { useTypingIndicator } from '@/hooks/use-typing-indicator';
 import { isOnline } from '@/hooks/use-presence';
 import { channelService } from '@/services/channel.service';
+import { dmService } from '@/services/dm.service';
 import type { MessageWithProfile } from '@/services/channel.service';
 import { attachmentService } from '@/services/attachment.service';
 import { meetingService, type MeetingRoomJoinInfo } from '@/services/meeting.service';
@@ -283,7 +284,12 @@ function MessageItem({
       <MessageActions
         message={message}
         currentUserId={currentUserId}
-        onReact={(emoji) => onReact(message.id, emoji, false)}
+        onReact={(emoji) => {
+          const hasReacted = Boolean(
+            reactions?.some((r) => r.user_id === currentUserId && r.emoji === emoji)
+          );
+          onReact(message.id, emoji, hasReacted);
+        }}
         onReply={() => onReply(message)}
         onPin={() => onPin(message.id)}
         onEdit={() => onEdit(message)}
@@ -297,14 +303,41 @@ interface MemberDrawerProps {
   open: boolean;
   onClose: () => void;
   channelId: string;
+  workspaceId?: string;
+  canManage: boolean;
 }
 
-function MembersDrawer({ open, onClose, channelId }: MemberDrawerProps) {
+function MembersDrawer({ open, onClose, channelId, workspaceId, canManage }: MemberDrawerProps) {
+  const queryClient = useQueryClient();
+  const [addingUserId, setAddingUserId] = useState<string | null>(null);
+
   const { data: members = [], isLoading } = useQuery({
     queryKey: ['channel-members', channelId],
     queryFn: () => channelService.getChannelMembers(channelId),
     enabled: open && !!channelId,
   });
+
+  const { data: workspaceMembers = [] } = useQuery({
+    queryKey: ['workspace-members', workspaceId],
+    queryFn: () => dmService.getWorkspaceMembers(workspaceId!),
+    enabled: open && canManage && !!workspaceId && workspaceId !== 'default',
+  });
+
+  const memberIds = new Set(members.map((m) => m.user_id));
+  const addableMembers = workspaceMembers.filter((wm) => !memberIds.has(wm.user_id));
+
+  const handleAddMember = async (uid: string) => {
+    setAddingUserId(uid);
+    try {
+      await channelService.addMembers(channelId, [uid]);
+      toast.success('Member added to channel');
+      void queryClient.invalidateQueries({ queryKey: ['channel-members', channelId] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to add member');
+    } finally {
+      setAddingUserId(null);
+    }
+  };
 
   return (
     <Sheet open={open} onOpenChange={onClose}>
@@ -316,7 +349,34 @@ function MembersDrawer({ open, onClose, channelId }: MemberDrawerProps) {
           </SheetTitle>
         </SheetHeader>
         <ScrollArea className="h-[calc(100vh-57px)]">
-          <div className="p-2">
+          <div className="p-2 space-y-3">
+            {canManage && addableMembers.length > 0 && (
+              <div className="border-b border-border pb-2">
+                <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Add from Workspace
+                </p>
+                <div className="max-h-36 overflow-y-auto space-y-1">
+                  {addableMembers.map((wm) => (
+                    <div
+                      key={wm.user_id}
+                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md hover:bg-accent"
+                    >
+                      <span className="text-xs truncate">{wm.profile?.full_name || 'Member'}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[10px]"
+                        disabled={addingUserId === wm.user_id}
+                        onClick={() => void handleAddMember(wm.user_id)}
+                      >
+                        {addingUserId === wm.user_id ? 'Adding...' : 'Add'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div>
             {isLoading ? (
               Array.from({ length: 5 }).map((_, i) => (
                 <div key={i} className="flex items-center gap-3 px-2 py-2">
@@ -372,6 +432,7 @@ function MembersDrawer({ open, onClose, channelId }: MemberDrawerProps) {
               })
             )}
           </div>
+          </div>
         </ScrollArea>
       </SheetContent>
     </Sheet>
@@ -414,11 +475,28 @@ export function ChannelView() {
     enabled: !!channelId,
   });
 
-  const { data: channelMembers = [] } = useQuery({
+  const { data: channelMembers = [], isLoading: membersLoading } = useQuery({
     queryKey: ['channel-members', channelId],
     queryFn: () => channelService.getChannelMembers(channelId!),
     enabled: !!channelId,
   });
+
+  const autoJoinedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!channel || channel.is_private || !user?.id || membersLoading) return;
+    const isAlreadyMember = channelMembers.some((m) => m.user_id === user.id);
+    if (isAlreadyMember || autoJoinedRef.current === `${channel.id}:${user.id}`) return;
+
+    autoJoinedRef.current = `${channel.id}:${user.id}`;
+    void channelService
+      .joinChannel(channel.id, user.id)
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['channel-members', channelId] });
+        void queryClient.invalidateQueries({ queryKey: ['channel-messages', channelId] });
+        void queryClient.invalidateQueries({ queryKey: ['workspace-channels'] });
+      })
+      .catch(() => {});
+  }, [channel, channelMembers, membersLoading, user?.id, channelId, queryClient]);
 
   const membersCount = channelMembers.length;
 
@@ -426,7 +504,11 @@ export function ChannelView() {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     return channelMembers
-      .filter((m) => m.profile?.full_name?.toLowerCase().includes(q))
+      .filter(
+        (m) =>
+          m.profile?.full_name?.toLowerCase().includes(q) ||
+          m.profile?.username?.toLowerCase().includes(q)
+      )
       .slice(0, 6);
   }, [mentionQuery, channelMembers]);
 
@@ -973,8 +1055,10 @@ export function ChannelView() {
                 key={m.user_id}
                 type="button"
                 onClick={() => {
-                  const handle = (m.profile?.full_name || 'user').replace(/\s+/g, '_');
-                  setComposerText((prev) => prev.replace(/@([a-zA-Z0-9_]*)$/, `@${handle} `));
+                  const handle =
+                    m.profile?.username ||
+                    (m.profile?.full_name || 'user').trim().replace(/\s+/g, '_');
+                  setComposerText((prev) => prev.replace(/@([a-zA-Z0-9_.-]*)$/, `@${handle} `));
                   setMentionQuery(null);
                   composerRef.current?.focus();
                 }}
@@ -1096,6 +1180,8 @@ export function ChannelView() {
         open={membersOpen}
         onClose={() => setMembersOpen(false)}
         channelId={channelId}
+        workspaceId={workspaceId || channel?.workspace_id}
+        canManage={canManageChannel}
       />
 
       {/* Thread Drawer */}

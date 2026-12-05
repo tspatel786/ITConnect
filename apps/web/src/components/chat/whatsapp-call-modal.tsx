@@ -14,7 +14,11 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { callSignalingService, type WebRTCSignalData } from '@/services/call-signaling.service';
+import {
+  callSignalingService,
+  type CallSignalPayload,
+  type WebRTCSignalData,
+} from '@/services/call-signaling.service';
 import { toast } from 'sonner';
 
 export interface WhatsAppCallModalProps {
@@ -26,6 +30,7 @@ export interface WhatsAppCallModalProps {
   contactName: string;
   contactUsername?: string | null;
   contactAvatarUrl?: string | null;
+  outgoingSignalPayload?: CallSignalPayload | null;
   onCallEnded?: (durationSeconds: number, callType: 'audio' | 'video') => void;
 }
 
@@ -33,6 +38,7 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
 
@@ -45,19 +51,23 @@ export function WhatsAppCallModal({
   contactName,
   contactUsername,
   contactAvatarUrl,
+  outgoingSignalPayload,
   onCallEnded,
 }: WhatsAppCallModalProps) {
   const [callType, setCallType] = useState<'audio' | 'video'>(initialType);
   const [callStatus, setCallStatus] = useState<'calling' | 'ringing' | 'connected'>(
     isCaller ? 'calling' : 'connected'
   );
+  const [iceStatus, setIceStatus] = useState<string>('initializing');
   const [muted, setMuted] = useState(false);
   const [videoOff, setVideoOff] = useState(initialType === 'audio');
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [duration, setDuration] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const [hasRemoteStream, setHasRemoteStream] = useState(false);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [hasRemoteAudio, setHasRemoteAudio] = useState(false);
+  const [hasLocalStream, setHasLocalStream] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -65,11 +75,14 @@ export function WhatsAppCallModal({
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const ringtoneCtxRef = useRef<AudioContext | null>(null);
   const durationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const offerSentRef = useRef(false);
+  const peerReadyRef = useRef(false);
+  const mediaReadyRef = useRef(false);
   const endedRef = useRef(false);
   const durationRef = useRef(0);
 
@@ -85,22 +98,56 @@ export function WhatsAppCallModal({
     if (!open) return;
     endedRef.current = false;
     offerSentRef.current = false;
+    peerReadyRef.current = !isCaller;
+    mediaReadyRef.current = false;
     pendingIceCandidatesRef.current = [];
+    remoteStreamRef.current = null;
     setCallType(initialType);
     setCallStatus(isCaller ? 'calling' : 'connected');
+    setIceStatus('initializing');
     setMuted(false);
     setVideoOff(initialType === 'audio');
     setSpeakerMuted(false);
     setScreenSharing(false);
     setDuration(0);
-    setHasRemoteStream(false);
+    setHasRemoteVideo(false);
+    setHasRemoteAudio(false);
+    setHasLocalStream(false);
   }, [open, callId, initialType, isCaller]);
 
-  // Ringing audio for caller
+  // Ensure <video> / <audio> elements always receive streams even across re-renders
+  useEffect(() => {
+    if (localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = screenStreamRef.current || localStreamRef.current;
+    }
+  }, [open, hasLocalStream, callType, videoOff, screenSharing]);
+
+  useEffect(() => {
+    const stream = remoteStreamRef.current;
+    if (!stream) return;
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = stream;
+      void remoteVideoRef.current.play().catch(() => {});
+    }
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.srcObject = stream;
+      void remoteAudioRef.current.play().catch(() => {});
+    }
+  }, [hasRemoteVideo, hasRemoteAudio, callType, open]);
+
+  // Ringing audio for caller + periodic ring re-broadcast until answered
   useEffect(() => {
     if (!open || !isCaller || callStatus === 'connected') return;
 
     let active = true;
+    const retryRingInterval = setInterval(() => {
+      if (!active || !outgoingSignalPayload) return;
+      void callSignalingService.sendIncomingCall({
+        ...outgoingSignalPayload,
+        timestamp: Date.now(),
+      });
+    }, 3000);
+
     try {
       const AC =
         window.AudioContext ||
@@ -141,6 +188,7 @@ export function WhatsAppCallModal({
 
         return () => {
           active = false;
+          clearInterval(retryRingInterval);
           clearInterval(ringInterval);
           try {
             void ctx.close();
@@ -152,7 +200,12 @@ export function WhatsAppCallModal({
     } catch {
       // ignore
     }
-  }, [open, isCaller, callStatus]);
+
+    return () => {
+      active = false;
+      clearInterval(retryRingInterval);
+    };
+  }, [open, isCaller, callStatus, outgoingSignalPayload]);
 
   // Duration timer
   useEffect(() => {
@@ -170,12 +223,14 @@ export function WhatsAppCallModal({
     if (!open) return;
     let isMounted = true;
     let unsubscribeSignal: (() => void) | null = null;
+    let readyRetryTimer: ReturnType<typeof setInterval> | null = null;
 
     const cleanupMediaAndPeer = () => {
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
+      remoteStreamRef.current = null;
       pcRef.current?.close();
       pcRef.current = null;
     };
@@ -203,40 +258,59 @@ export function WhatsAppCallModal({
         const pc = new RTCPeerConnection(ICE_SERVERS);
         pcRef.current = pc;
 
-        // Acquire local media (graceful fallback if camera/mic denied)
-        if (navigator.mediaDevices?.getUserMedia) {
-          try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-              audio: true,
-              video: initialType === 'video',
-            });
-            if (!isMounted) {
-              stream.getTracks().forEach((t) => t.stop());
-              pc.close();
-              return;
-            }
-            localStreamRef.current = stream;
-            if (localVideoRef.current) {
-              localVideoRef.current.srcObject = stream;
-            }
-            stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-          } catch (mediaErr) {
-            console.warn('Media permission error:', mediaErr);
-            toast.warning('Microphone/camera unavailable; continuing signaling only.');
-          }
-        }
+        const sendOfferIfReady = async () => {
+          if (!isCaller || !isMounted || pc.signalingState === 'closed') return;
+          if (!peerReadyRef.current || !mediaReadyRef.current) return;
 
-        // Handle remote stream
+          if (offerSentRef.current && pc.localDescription) {
+            await callSignalingService.sendWebRTCSignal(callId, {
+              callId,
+              senderId: 'caller',
+              sdp: pc.localDescription.toJSON(),
+            });
+            return;
+          }
+          offerSentRef.current = true;
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: initialType === 'video',
+          });
+          await pc.setLocalDescription(offer);
+          await callSignalingService.sendWebRTCSignal(callId, {
+            callId,
+            senderId: 'caller',
+            sdp: offer,
+          });
+        };
+
+        // Handle remote stream & audio playback
         pc.ontrack = (event) => {
-          const remoteStream = event.streams[0];
-          if (!remoteStream) return;
+          const remoteStream = event.streams[0] || new MediaStream([event.track]);
+          remoteStreamRef.current = remoteStream;
           if (remoteVideoRef.current) {
             remoteVideoRef.current.srcObject = remoteStream;
+            void remoteVideoRef.current.play().catch(() => {});
           }
           if (remoteAudioRef.current) {
             remoteAudioRef.current.srcObject = remoteStream;
+            void remoteAudioRef.current.play().catch(() => {});
           }
-          setHasRemoteStream(true);
+          if (event.track.kind === 'video') {
+            setHasRemoteVideo(true);
+            setCallType('video');
+          } else {
+            setHasRemoteAudio(true);
+          }
+        };
+
+        pc.oniceconnectionstatechange = () => {
+          if (!isMounted) return;
+          setIceStatus(pc.iceConnectionState);
+          if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+            setCallStatus('connected');
+          } else if (pc.iceConnectionState === 'failed' && isCaller && pc.signalingState === 'stable') {
+            pc.restartIce();
+          }
         };
 
         // ICE candidate exchange
@@ -250,36 +324,16 @@ export function WhatsAppCallModal({
           }
         };
 
-        const sendOfferIfNeeded = async () => {
-          if (!isCaller || pc.signalingState === 'closed') return;
-          if (offerSentRef.current && pc.localDescription) {
-            // Re-send existing offer in case receiver subscribed late
-            await callSignalingService.sendWebRTCSignal(callId, {
-              callId,
-              senderId: 'caller',
-              sdp: pc.localDescription.toJSON(),
-            });
-            return;
-          }
-          offerSentRef.current = true;
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          await callSignalingService.sendWebRTCSignal(callId, {
-            callId,
-            senderId: 'caller',
-            sdp: offer,
-          });
-        };
-
-        // Subscribe to call signaling session
+        // 1. Subscribe to call-session FIRST so we never miss early accepted/ready signals
         unsubscribeSignal = callSignalingService.subscribeToCallSession(
           callId,
           async (event) => {
             if (!isMounted) return;
             if (event.type === 'accepted' || event.type === 'ready') {
+              peerReadyRef.current = true;
               setCallStatus('connected');
               if (isCaller) {
-                await sendOfferIfNeeded();
+                await sendOfferIfReady();
               }
             } else if (event.type === 'declined') {
               toast.info('Call declined');
@@ -294,13 +348,16 @@ export function WhatsAppCallModal({
             try {
               if (signalData.sdp) {
                 await pc.setRemoteDescription(new RTCSessionDescription(signalData.sdp));
-                // Flush queued ICE candidates
                 for (const c of pendingIceCandidatesRef.current) {
                   await pc.addIceCandidate(new RTCIceCandidate(c));
                 }
                 pendingIceCandidatesRef.current = [];
 
                 if (signalData.sdp.type === 'offer') {
+                  if (readyRetryTimer) {
+                    clearInterval(readyRetryTimer);
+                    readyRetryTimer = null;
+                  }
                   const answer = await pc.createAnswer();
                   await pc.setLocalDescription(answer);
                   await callSignalingService.sendWebRTCSignal(callId, {
@@ -322,10 +379,57 @@ export function WhatsAppCallModal({
           }
         );
 
-        // Receiver notifies caller it has mounted and is ready for SDP offer
-        if (!isCaller) {
+        await callSignalingService.waitForCallSessionReady(callId);
+
+        // 2. Acquire local media (graceful fallback to recv-only transceivers if mic/cam denied)
+        if (navigator.mediaDevices?.getUserMedia) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: initialType === 'video',
+            });
+            if (!isMounted) {
+              stream.getTracks().forEach((t) => t.stop());
+              pc.close();
+              return;
+            }
+            localStreamRef.current = stream;
+            if (localVideoRef.current) {
+              localVideoRef.current.srcObject = stream;
+            }
+            stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+            setHasLocalStream(true);
+          } catch (mediaErr) {
+            console.warn('Media permission error:', mediaErr);
+            toast.warning('Microphone/camera unavailable; continuing receive-only.');
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+            if (initialType === 'video') {
+              pc.addTransceiver('video', { direction: 'recvonly' });
+            }
+          }
+        } else {
+          pc.addTransceiver('audio', { direction: 'recvonly' });
+          if (initialType === 'video') {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+          }
+        }
+
+        mediaReadyRef.current = true;
+
+        if (isCaller) {
+          // If receiver already accepted/sent ready while getUserMedia was resolving, send offer now
+          await sendOfferIfReady();
+        } else {
+          // Receiver has mounted, subscribed, and added local tracks -> signal ready (with retry until offer arrives)
           setCallStatus('connected');
           await callSignalingService.sendCallResponse(callId, 'ready');
+          readyRetryTimer = setInterval(() => {
+            if (!isMounted || pc.remoteDescription || pc.signalingState === 'closed') {
+              if (readyRetryTimer) clearInterval(readyRetryTimer);
+              return;
+            }
+            void callSignalingService.sendCallResponse(callId, 'ready');
+          }, 1800);
         }
       } catch (err) {
         console.warn('WebRTC initialization error:', err);
@@ -336,6 +440,7 @@ export function WhatsAppCallModal({
 
     return () => {
       isMounted = false;
+      if (readyRetryTimer) clearInterval(readyRetryTimer);
       unsubscribeSignal?.();
       cleanupMediaAndPeer();
     };
@@ -361,11 +466,26 @@ export function WhatsAppCallModal({
           } else {
             localStreamRef.current.addTrack(videoTrack);
           }
+          setHasLocalStream(true);
           if (localVideoRef.current) {
             localVideoRef.current.srcObject = localStreamRef.current;
           }
           if (pcRef.current && pcRef.current.signalingState !== 'closed') {
-            pcRef.current.addTrack(videoTrack, localStreamRef.current);
+            const existingVideoSender = pcRef.current
+              .getSenders()
+              .find((s) => s.track?.kind === 'video');
+            if (existingVideoSender) {
+              await existingVideoSender.replaceTrack(videoTrack);
+            } else {
+              pcRef.current.addTrack(videoTrack, localStreamRef.current);
+              const offer = await pcRef.current.createOffer();
+              await pcRef.current.setLocalDescription(offer);
+              await callSignalingService.sendWebRTCSignal(callId, {
+                callId,
+                senderId: isCaller ? 'caller' : 'receiver',
+                sdp: offer,
+              });
+            }
           }
           setCallType('video');
           setVideoOff(false);
@@ -437,6 +557,7 @@ export function WhatsAppCallModal({
     localStreamRef.current = null;
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
+    remoteStreamRef.current = null;
     pcRef.current?.close();
     pcRef.current = null;
     void callSignalingService.sendCallResponse(callId, 'ended');
@@ -485,7 +606,12 @@ export function WhatsAppCallModal({
               {callStatus === 'connected' ? (
                 <>
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="font-mono text-emerald-400 font-semibold">{formatTimer(duration)}</span>
+                  <span className="font-mono text-emerald-400 font-semibold">
+                    {formatTimer(duration)}
+                  </span>
+                  {iceStatus !== 'connected' && iceStatus !== 'completed' && (
+                    <span className="text-[10px] text-amber-300/80 ml-1">({iceStatus})</span>
+                  )}
                 </>
               ) : (
                 <span className="text-white/70 capitalize animate-pulse">{callStatus}...</span>
@@ -509,16 +635,20 @@ export function WhatsAppCallModal({
 
       {/* Main Call Viewport */}
       <div className="flex-1 min-h-0 relative my-2 rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center border border-white/10 shadow-2xl">
+        {/* Always keep remote <video> mounted when video call so ref is never null */}
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          className={cn(
+            'w-full h-full object-cover',
+            (callType !== 'video' || !hasRemoteVideo) && 'hidden'
+          )}
+        />
+
         {callType === 'video' ? (
           <>
-            {hasRemoteStream ? (
-              <video
-                ref={remoteVideoRef}
-                autoPlay
-                playsInline
-                className="w-full h-full object-cover"
-              />
-            ) : (
+            {!hasRemoteVideo && (
               <div className="w-full h-full flex flex-col items-center justify-center bg-radial from-slate-800 to-slate-950 p-6 text-center">
                 <Avatar className="h-28 w-28 sm:h-36 sm:w-36 border-4 border-emerald-500/30 shadow-2xl mb-4">
                   <AvatarImage src={contactAvatarUrl || ''} />
@@ -527,9 +657,11 @@ export function WhatsAppCallModal({
                   </AvatarFallback>
                 </Avatar>
                 <p className="text-lg font-bold">{contactName}</p>
-                {contactUsername && <p className="text-xs text-emerald-400 font-mono">@{contactUsername}</p>}
+                {contactUsername && (
+                  <p className="text-xs text-emerald-400 font-mono">@{contactUsername}</p>
+                )}
                 <p className="text-xs text-white/60 mt-1">
-                  {callStatus === 'connected' ? 'Connected • Live HD Video' : 'Connecting video...'}
+                  {callStatus === 'connected' ? 'Connected • Waiting for peer video...' : 'Ringing...'}
                 </p>
               </div>
             )}
@@ -541,8 +673,17 @@ export function WhatsAppCallModal({
                 autoPlay
                 playsInline
                 muted
-                className="w-full h-full object-cover scale-x-[-1]"
+                className={cn(
+                  'w-full h-full object-cover',
+                  !screenSharing && 'scale-x-[-1]',
+                  videoOff && !screenSharing && 'hidden'
+                )}
               />
+              {videoOff && !screenSharing && (
+                <div className="w-full h-full flex items-center justify-center text-xs text-white/60">
+                  Camera Off
+                </div>
+              )}
               <span className="absolute bottom-1.5 left-2 text-[10px] bg-black/60 px-1.5 py-0.5 rounded text-white font-medium">
                 You
               </span>
@@ -571,12 +712,16 @@ export function WhatsAppCallModal({
 
             <div className="mt-4 px-3.5 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-medium text-white/90">
               {callStatus === 'connected' ? (
-                <span className="text-emerald-400 font-mono font-semibold">In Call • {formatTimer(duration)}</span>
+                <span className="text-emerald-400 font-mono font-semibold">
+                  In Call • {formatTimer(duration)}
+                </span>
               ) : (
                 <span className="capitalize">{callStatus}...</span>
               )}
             </div>
-            <p className="text-xs text-white/50 mt-2">End-to-end encrypted voice call</p>
+            <p className="text-xs text-white/50 mt-2">
+              {hasRemoteAudio ? 'Audio connected' : 'End-to-end encrypted voice call'}
+            </p>
           </div>
         )}
       </div>
@@ -614,7 +759,9 @@ export function WhatsAppCallModal({
           size="icon"
           className={cn(
             'h-12 w-12 rounded-full border-0 transition-transform active:scale-95',
-            speakerMuted ? 'bg-rose-600 text-white hover:bg-rose-700' : 'bg-white/15 text-white hover:bg-white/25'
+            speakerMuted
+              ? 'bg-rose-600 text-white hover:bg-rose-700'
+              : 'bg-white/15 text-white hover:bg-white/25'
           )}
           onClick={() => setSpeakerMuted((s) => !s)}
           title={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
@@ -628,7 +775,9 @@ export function WhatsAppCallModal({
             size="icon"
             className={cn(
               'h-12 w-12 rounded-full border-0 transition-transform active:scale-95 hidden sm:flex',
-              screenSharing ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-white/15 text-white hover:bg-white/25'
+              screenSharing
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-white/15 text-white hover:bg-white/25'
             )}
             onClick={() => void toggleScreenShare()}
             title={screenSharing ? 'Stop sharing screen' : 'Share screen'}

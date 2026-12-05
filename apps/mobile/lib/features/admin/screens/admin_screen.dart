@@ -50,25 +50,95 @@ class _AdminScreenState extends ConsumerState<AdminScreen> {
   Future<void> _generateInvite() async {
     final org = ref.read(currentOrganizationProvider);
     final ws = ref.read(currentWorkspaceProvider);
-    if (org == null) return;
+    if (org == null) {
+      context.showSnackBar('Select an organization first', isError: true);
+      return;
+    }
+
+    final emailCtrl = TextEditingController();
+    String selectedRole = 'member';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Invite Team Member'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Colleague email',
+                  hintText: 'colleague@company.com',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: selectedRole,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'member', child: Text('Member')),
+                  DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                  DropdownMenuItem(value: 'guest', child: Text('Guest')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => selectedRole = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Send Invite'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    final email = emailCtrl.text.trim();
+    if (!email.contains('@')) {
+      if (mounted) {
+        context.showSnackBar('Please enter a valid email address', isError: true);
+      }
+      return;
+    }
 
     try {
       final res = await Supabase.instance.client.functions.invoke(
         'send-invitation',
         body: {
-          'email': 'link-invite@example.com',
-          'orgId': org.id,
-          'workspaceId': ws?.id,
-          'role': 'member',
+          'email': email,
+          'org_id': org.id,
+          'workspace_id': ws?.id,
+          'role': selectedRole,
         },
       );
       final data = res.data as Map<String, dynamic>?;
-      final link = data?['inviteUrl'] as String? ?? 'https://itconnect-web.onrender.com/invite/link';
-      setState(() => _inviteLink = link);
-      Clipboard.setData(ClipboardData(text: link));
-      if (mounted) context.showSnackBar('Invite link copied to clipboard!');
+      final link = data?['invite_url'] as String? ??
+          data?['inviteUrl'] as String? ??
+          '';
+      if (link.isNotEmpty) {
+        setState(() => _inviteLink = link);
+        await Clipboard.setData(ClipboardData(text: link));
+        if (mounted) {
+          context.showSnackBar('Invitation sent & link copied to clipboard!');
+        }
+      } else if (mounted) {
+        context.showSnackBar('Invitation sent to $email!');
+      }
     } catch (e) {
-      if (mounted) context.showSnackBar('Failed to generate invite: $e', isError: true);
+      if (mounted) {
+        context.showSnackBar('Failed to send invitation: $e', isError: true);
+      }
     }
   }
 

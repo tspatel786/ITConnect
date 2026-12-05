@@ -30,6 +30,14 @@ export function usePresenceHeartbeat() {
     if (!user?.id) return;
 
     const userId = user.id;
+    let accessToken = '';
+
+    void supabase.auth.getSession().then(({ data }) => {
+      accessToken = data.session?.access_token || '';
+    });
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      accessToken = session?.access_token || '';
+    });
 
     async function heartbeat(forcedStatus?: 'online' | 'away' | 'offline') {
       const currentStatus = forcedStatus || (document.hidden ? 'away' : 'online');
@@ -54,9 +62,8 @@ export function usePresenceHeartbeat() {
     document.addEventListener('visibilitychange', handleVisibility);
 
     function handleUnload() {
-      // Best-effort: navigator.sendBeacon isn't available for custom REST calls,
-      // so we do a synchronous XHR as a fallback.  Supabase REST endpoint:
-      const url = `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/user_presence`;
+      // Best-effort: synchronous XHR using the user's JWT so RLS allows marking offline
+      const url = `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/user_presence?on_conflict=user_id`;
       const payload = JSON.stringify({
         user_id: userId,
         status: 'offline',
@@ -65,11 +72,10 @@ export function usePresenceHeartbeat() {
       const headers = {
         'Content-Type': 'application/json',
         apikey: import.meta.env.VITE_SUPABASE_ANON_KEY || '',
-        Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY || ''}`,
+        Authorization: `Bearer ${accessToken || import.meta.env.VITE_SUPABASE_ANON_KEY || ''}`,
         Prefer: 'resolution=merge-duplicates',
       };
 
-      // Synchronous XHR (deprecated but reliable on page unload; sendBeacon doesn't support custom auth headers)
       try {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', url, false /* synchronous */);
@@ -84,6 +90,7 @@ export function usePresenceHeartbeat() {
 
     return () => {
       clearInterval(interval);
+      authSub.subscription.unsubscribe();
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', handleUnload);
     };
